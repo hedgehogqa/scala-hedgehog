@@ -12,6 +12,8 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
+ * Modified for hedgehog-scalatest: ported from scalatestplus-scalacheck to Hedgehog.
  */
 package hedgehog.scalatest
 
@@ -26,7 +28,6 @@ class HedgehogDrivenPropertyChecksSuite
     with Matchers
     with HedgehogDrivenPropertyChecks {
 
-  implicit private val propertyConfig: PropertyConfig = PropertyConfig.default
 
   private val famousLastWords =
     Gen.element1("the", "program", "compiles", "therefore", "it", "should", "work")
@@ -45,16 +46,35 @@ class HedgehogDrivenPropertyChecksSuite
     }
   }
 
+  it("should report an AssertionError as a failure with the shrunk value") {
+    val error = intercept[TestFailedException] {
+      forAll(Gen.int(hedgehog.Range.linear(0, 100))) { (n: Int) =>
+        Predef.assert(n < 10)
+      }
+    }
+    error.getMessage should include("Falsified after")
+    error.getMessage should include("AssertionError")
+  }
+
+  it("should report a NotImplementedError as a failure") {
+    val error = intercept[TestFailedException] {
+      forAll(famousLastWords) { (_: String) => ??? }
+    }
+    error.getMessage should include("Falsified after")
+    error.getMessage should include("NotImplementedError")
+  }
+
   it("should correctly convert DiscardedTestExceptions to hedgehog discarded tests") {
-    intercept[TestFailedException] {
+    val error = intercept[TestFailedException] {
       forAll(famousLastWords) { _ => whenever(false) { succeed } }
     }
+    error.getMessage should include("Gave up after")
   }
 
   it(
     "generator-driven property that takes 1 args, which succeeds, with testLimit set to 5"
   ) {
-    implicit val propertyConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
+    implicit val hedgehogConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
     var i = 0
     forAll(famousLastWords) { (_: String) =>
       i += 1
@@ -65,7 +85,7 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 1 args, which fails, with testLimit set to 5"
   ) {
-    implicit val propertyConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
+    implicit val hedgehogConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
     intercept[TestFailedException] {
       var i = 0
       forAll(famousLastWords) { (_: String) =>
@@ -78,14 +98,15 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 1 args, which fails, with discardLimit set to 1"
   ) {
-    implicit val propertyConfig: PropertyConfig =
+    implicit val hedgehogConfig: PropertyConfig =
       PropertyConfig.default.copy(discardLimit = DiscardCount(1))
 
-    intercept[TestFailedException] {
+    val error = intercept[TestFailedException] {
       forAll(famousLastWords.filter(_ => false)) { (_: String) =>
         succeed
       }
     }
+    error.getMessage should include("Gave up after")
   }
 
   it("generator-driven property that takes 2 args, which succeeds") {
@@ -106,7 +127,7 @@ class HedgehogDrivenPropertyChecksSuite
     "generator-driven property that takes 2 args, which fails, with testLimit set to 5"
   ) {
 
-    implicit val propertyConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
+    implicit val hedgehogConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
 
     intercept[TestFailedException] {
       var i = 0
@@ -120,16 +141,17 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 2 args, which fails, with discardLimit set to 1"
   ) {
-    implicit val propertyConfig: PropertyConfig =
+    implicit val hedgehogConfig: PropertyConfig =
       PropertyConfig.default.copy(testLimit = 5, discardLimit = DiscardCount(1))
 
-    intercept[TestFailedException] {
+    val error = intercept[TestFailedException] {
       var i = 0
       forAll(famousLastWords.filter(_ => false), famousLastWords) { (_: String, _: String) =>
         i += 1
         succeed
       }
     }
+    error.getMessage should include("Gave up after")
   }
 
   it("generator-driven property that takes 3 args, which succeeds") {
@@ -150,7 +172,7 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 3 args, which succeeds, with testLimit set to 5"
   ) {
-    implicit val propertyConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
+    implicit val hedgehogConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
 
     var i = 0
     forAll(famousLastWords, famousLastWords, famousLastWords) { (_: String, _: String, _: String) =>
@@ -162,7 +184,7 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 3 args, which fails, with testLimit set to 5"
   ) {
-    implicit val propertyConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
+    implicit val hedgehogConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
 
     intercept[TestFailedException] {
       var i = 0
@@ -177,10 +199,10 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 3 args, which fails, with discardLimit set to 1"
   ) {
-    implicit val propertyConfig: PropertyConfig =
+    implicit val hedgehogConfig: PropertyConfig =
       PropertyConfig.default.copy(discardLimit = DiscardCount(1))
 
-    intercept[TestFailedException] {
+    val error = intercept[TestFailedException] {
       var i = 0
       forAll(famousLastWords.filter(_ => false), famousLastWords, famousLastWords) {
         (_: String, _: String, _: String) =>
@@ -188,6 +210,7 @@ class HedgehogDrivenPropertyChecksSuite
           succeed
       }
     }
+    error.getMessage should include("Gave up after")
   }
 
   it("generator-driven property that takes 4 args, which succeeds") {
@@ -210,7 +233,7 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 4 args, which succeeds, with testLimit set to 5"
   ) {
-    implicit val propertyConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
+    implicit val hedgehogConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
 
     var i = 0
     forAll(famousLastWords, famousLastWords, famousLastWords, famousLastWords) {
@@ -223,7 +246,7 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 4 args, which fails, with testLimit set to 5"
   ) {
-    implicit val propertyConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
+    implicit val hedgehogConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
 
     intercept[TestFailedException] {
       var i = 0
@@ -238,10 +261,10 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 4 args, which fails, with discardLimit set to 1"
   ) {
-    implicit val propertyConfig: PropertyConfig =
+    implicit val hedgehogConfig: PropertyConfig =
       PropertyConfig.default.copy(discardLimit = DiscardCount(1))
 
-    intercept[TestFailedException] {
+    val error = intercept[TestFailedException] {
       var i = 0
       forAll(
         famousLastWords.filter(_ => false),
@@ -253,6 +276,7 @@ class HedgehogDrivenPropertyChecksSuite
         succeed
       }
     }
+    error.getMessage should include("Gave up after")
   }
 
   it("generator-driven property that takes 5 args, which succeeds") {
@@ -276,7 +300,7 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 5 args, which succeeds, with testLimit set to 5"
   ) {
-    implicit val propertyConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
+    implicit val hedgehogConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
 
     var i = 0
     forAll(famousLastWords, famousLastWords, famousLastWords, famousLastWords, famousLastWords) {
@@ -289,7 +313,7 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 5 args, which fails, with testLimit set to 5"
   ) {
-    implicit val propertyConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
+    implicit val hedgehogConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
 
     intercept[TestFailedException] {
       var i = 0
@@ -304,10 +328,10 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 5 args, which fails, with default discardLimit set to 1"
   ) {
-    implicit val propertyConfig: PropertyConfig =
+    implicit val hedgehogConfig: PropertyConfig =
       PropertyConfig.default.copy(discardLimit = DiscardCount(1))
 
-    intercept[TestFailedException] {
+    val error = intercept[TestFailedException] {
       var i = 0
       forAll(
         famousLastWords.filter(_ => false),
@@ -320,6 +344,7 @@ class HedgehogDrivenPropertyChecksSuite
         succeed
       }
     }
+    error.getMessage should include("Gave up after")
   }
 
   it("generator-driven property that takes 6 args, which succeeds") {
@@ -355,7 +380,7 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 6 args, which succeeds, with testLimit set to 5"
   ) {
-    implicit val propertyConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
+    implicit val hedgehogConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
 
     var i = 0
     forAll(
@@ -374,7 +399,7 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 6 args, which fails, with testLimit set to 5"
   ) {
-    implicit val propertyConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
+    implicit val hedgehogConfig: PropertyConfig = PropertyConfig.default.copy(testLimit = 5)
 
     intercept[TestFailedException] {
       var i = 0
@@ -395,10 +420,10 @@ class HedgehogDrivenPropertyChecksSuite
   it(
     "generator-driven property that takes 6 args, which fails, with discardLimit set to 1"
   ) {
-    implicit val propertyConfig: PropertyConfig =
+    implicit val hedgehogConfig: PropertyConfig =
       PropertyConfig.default.copy(discardLimit = DiscardCount(1))
 
-    intercept[TestFailedException] {
+    val error = intercept[TestFailedException] {
       var i = 0
       forAll(
         famousLastWords.filter(_ => false),
@@ -412,5 +437,6 @@ class HedgehogDrivenPropertyChecksSuite
         succeed
       }
     }
+    error.getMessage should include("Gave up after")
   }
 }

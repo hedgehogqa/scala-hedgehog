@@ -22,7 +22,7 @@ trait PropertyTOps extends PropertyTReporting {
   def info(log: String): PropertyT[Unit] =
     writeLog(Info(log))
 
-  def discard[A]: PropertyT[A] =
+  def discard: PropertyT[Unit] =
     fromGen(Gen.discard)
 
   def failure: PropertyT[Unit] =

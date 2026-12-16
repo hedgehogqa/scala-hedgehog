@@ -1,18 +1,3 @@
-/*
- * Copyright 2001-2013 Artima, Inc.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
 package hedgehog.scalatest
 
 import hedgehog.Property
@@ -34,6 +19,14 @@ trait HedgehogSupport {
   private val seed = Seed.fromLong(seedSource.seed)
 
   /**
+   * The default configuration for `check` and `forAll`. Override it to change the configuration
+   * for one suite. To change it for one test, declare a local implicit value with the same name,
+   * `hedgehogConfig`. On Scala 2, a local implicit value with another name is ambiguous with this
+   * one.
+   */
+  implicit def hedgehogConfig: PropertyConfig = PropertyConfig.default
+
+  /**
    * Converts the Hedgehog property based test into a result scalatest can understand.
    *
    * @param property
@@ -44,7 +37,7 @@ trait HedgehogSupport {
    *   the <code>Position</code> of the caller site
    */
   def check(property: Property)(implicit config: PropertyConfig, pos: Position): Assertion =
-    check(Test("", property))
+    check(Test("", property))(config, pos)
 
   /**
    * Converts the Hedgehog property based test into a result scalatest can understand.
@@ -59,18 +52,16 @@ trait HedgehogSupport {
   def check(test: Test)(implicit config: PropertyConfig, pos: Position): Assertion = {
     val report = Property.check(test.withConfig(config), test.result, seed)
 
+    val qualifiedTestName = s"${getClass.getName}.${if (test.name.isEmpty) "check" else test.name}"
     val rendered = Test.renderReportBody(
-        report,
-        test.name,
-      )
+      report,
+      qualifiedTestName,
+    )
     val completeMessage = s"$rendered\n${seedSource.renderLog}"
     if (report.status != Status.ok)
       // fail the test using scalatest
       throw new TestFailedException(_ => Some(completeMessage), None, pos)
-    else {
-      println(completeMessage)
-      succeed
-    }
+    else succeed
   }
 }
 

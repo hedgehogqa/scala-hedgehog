@@ -12,6 +12,8 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
+ * Modified for hedgehog-scalatest: ported from scalatestplus-scalacheck to Hedgehog.
  */
 package hedgehog.scalatest
 
@@ -21,6 +23,8 @@ import org.scalactic.source.Position
 import org.scalatest.Assertion
 import org.scalatest.exceptions.DiscardedEvaluationException
 import org.scalatest.prop.Whenever
+
+import scala.util.control.NonFatal
 
 /**
  * Trait containing methods that faciliate property checks against generated data.
@@ -46,7 +50,7 @@ import org.scalatest.prop.Whenever
  * }}}
  *
  * To test the behavior of `Fraction`, you could mix in or import the members of
- * `ScalaCheckDrivenPropertyChecks` (and `Matchers`) and check a property using a `forAll` method,
+ * `HedgehogDrivenPropertyChecks` (and `Matchers`) and check a property using a `forAll` method,
  * like this:
  *
  * {{{
@@ -63,7 +67,7 @@ import org.scalatest.prop.Whenever
  *  }
  * }}}
  *
- * Trait `ScalaCheckDrivenPropertyChecks` provides overloaded `forAll` methods that allow you to
+ * Trait `HedgehogDrivenPropertyChecks` provides overloaded `forAll` methods that allow you to
  * check properties using the data provided by a Hedgehog generator. The `forAll` method takes three
  * parameter lists, the last being implicit. The first parameter list contains a varying degree of
  * generators, or properties that need to be evaluated. The second parameter list contains the
@@ -133,7 +137,11 @@ import org.scalatest.prop.Whenever
  * <a name="propCheckConfig"></a><h2>Property check configuration</h2>
  *
  * The property checks performed by the `forAll` methods of this trait can be flexibly configured
- * via implicitly passing a `hedgehog.core.PropertyConfig` object to the `forAll` method.
+ * via implicitly passing a `hedgehog.core.PropertyConfig` object to the `forAll` method. The
+ * default is `hedgehogConfig` from `HedgehogSupport`, which is `PropertyConfig.default`. Override
+ * it to change the configuration for one suite. To change it for one test, declare a local
+ * implicit value with the same name, `hedgehogConfig`. On Scala 2, a local implicit value with
+ * another name is ambiguous with the inherited `hedgehogConfig` and does not compile.
  *
  * @define forAllProperties
  *   Performs a property check by applying the specified property test function to arguments
@@ -153,8 +161,9 @@ trait HedgehogDrivenPropertyChecks extends Whenever with HedgehogSupport {
         test(a)
         Property.point(Result.success)
       } catch {
-        case _: DiscardedEvaluationException => Property.discard[Result]
+        case _: DiscardedEvaluationException => Property.discard.map(_ => Result.Success)
         case e: Exception => Property.error(e)
+        case NonFatal(t) => Property.error(new RuntimeException(t))
       }
     }
 
@@ -167,7 +176,7 @@ trait HedgehogDrivenPropertyChecks extends Whenever with HedgehogSupport {
   def forAll[A](propertyA: PropertyT[A])(test: A => Any)(implicit
       config: PropertyConfig,
       pos: Position
-  ): Assertion = check(scalaTestToHedgehog(propertyA, test))
+  ): Assertion = check(scalaTestToHedgehog(propertyA, test))(config, pos)
 
   /**
    * $forAllGenerators
@@ -191,7 +200,7 @@ trait HedgehogDrivenPropertyChecks extends Whenever with HedgehogSupport {
   )(implicit
       config: PropertyConfig,
       pos: Position
-  ): Assertion = forAll(forTupled(propertyA, propertyB))(test.tupled(_))
+  ): Assertion = forAll(forTupled(propertyA, propertyB))(test.tupled(_))(config, pos)
 
   /**
    * $forAllGenerators
@@ -220,7 +229,7 @@ trait HedgehogDrivenPropertyChecks extends Whenever with HedgehogSupport {
       config: PropertyConfig,
       pos: Position
   ): Assertion =
-    forAll(forTupled(propertyA, propertyB, propertyC))(test.tupled(_))
+    forAll(forTupled(propertyA, propertyB, propertyC))(test.tupled(_))(config, pos)
 
   /**
    * $forAllGenerators
@@ -233,7 +242,7 @@ trait HedgehogDrivenPropertyChecks extends Whenever with HedgehogSupport {
   )(implicit
       config: PropertyConfig,
       pos: Position
-  ): Assertion = forAll(forTupled(genA, genB, genC))(test.tupled(_))
+  ): Assertion = forAll(forTupled(genA, genB, genC))(test.tupled(_))(config, pos)
 
   /**
    * $forAllProperties
@@ -249,7 +258,7 @@ trait HedgehogDrivenPropertyChecks extends Whenever with HedgehogSupport {
   )(test: (A, B, C, D) => Any)(implicit
       config: PropertyConfig,
       pos: Position
-  ): Assertion = forAll(forTupled(propertyA, propertyB, propertyC, propertyD))(test.tupled(_))
+  ): Assertion = forAll(forTupled(propertyA, propertyB, propertyC, propertyD))(test.tupled(_))(config, pos)
 
   /**
    * $forAllGenerators
@@ -265,7 +274,7 @@ trait HedgehogDrivenPropertyChecks extends Whenever with HedgehogSupport {
   )(test: (A, B, C, D) => Any)(implicit
       config: PropertyConfig,
       pos: Position
-  ): Assertion = forAll(forTupled(genA, genB, genC, genD))(test.tupled(_))
+  ): Assertion = forAll(forTupled(genA, genB, genC, genD))(test.tupled(_))(config, pos)
 
   /**
    * $forAllProperties
@@ -280,10 +289,10 @@ trait HedgehogDrivenPropertyChecks extends Whenever with HedgehogSupport {
       propertyD: PropertyT[D],
       propertyE: PropertyT[E]
   )(test: (A, B, C, D, E) => Any)(implicit
-      config: PropertyConfig = PropertyConfig.default,
+      config: PropertyConfig,
       pos: Position
   ): Assertion =
-    forAll(forTupled(propertyA, propertyB, propertyC, propertyD, propertyE))(test.tupled(_))
+    forAll(forTupled(propertyA, propertyB, propertyC, propertyD, propertyE))(test.tupled(_))(config, pos)
 
   /**
    * $forAllGenerators
@@ -301,7 +310,7 @@ trait HedgehogDrivenPropertyChecks extends Whenever with HedgehogSupport {
       config: PropertyConfig,
       pos: Position
   ): Assertion =
-    forAll(forTupled(genA, genB, genC, genD, genE))(test.tupled(_))
+    forAll(forTupled(genA, genB, genC, genD, genE))(test.tupled(_))(config, pos)
 
   /**
    * $forAllProperties
@@ -322,7 +331,7 @@ trait HedgehogDrivenPropertyChecks extends Whenever with HedgehogSupport {
   ): Assertion =
     forAll(forTupled(propertyA, propertyB, propertyC, propertyD, propertyE, propertyF))(
       test.tupled(_)
-    )
+    )(config, pos)
 
   /**
    * $forAllGenerators
@@ -343,7 +352,7 @@ trait HedgehogDrivenPropertyChecks extends Whenever with HedgehogSupport {
   ): Assertion =
     forAll(forTupled(genA, genB, genC, genD, genE, genF))(
       test.tupled(_)
-    )
+    )(config, pos)
 }
 
 object HedgehogDrivenPropertyChecks extends HedgehogDrivenPropertyChecks
