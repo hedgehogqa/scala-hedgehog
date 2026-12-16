@@ -1,13 +1,10 @@
 package hedgehog.scalatest
 
 import hedgehog.Gen
-import hedgehog.core.PropertyConfig
-import org.scalatest.DoNotDiscover
 import org.scalatest.funspec.AnyFunSpec
 import org.scalatest.matchers.should.Matchers
 
-@DoNotDiscover // This is an example test suite, not meant to be run as part of the main test suite.
-class Fraction extends AnyFunSpec with HedgehogDrivenPropertyChecks with Matchers {
+class FractionExample extends AnyFunSpec with HedgehogDrivenPropertyChecks with Matchers {
 
   class Fraction(n: Int, d: Int) {
 
@@ -20,8 +17,6 @@ class Fraction extends AnyFunSpec with HedgehogDrivenPropertyChecks with Matcher
 
     override def toString = s"$numer / $denom"
   }
-
-  implicit val config: PropertyConfig = PropertyConfig.default
 
   it("should only allow valid fractions and normalize them") {
     val allIntegers = Gen.int(hedgehog.Range.linear(Integer.MIN_VALUE, Integer.MAX_VALUE))

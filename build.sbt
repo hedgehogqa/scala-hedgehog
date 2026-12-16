@@ -25,7 +25,7 @@ lazy val hedgehog = Project(
     runnerJVM, runnerJS, runnerNative,
     sbtTestJVM, sbtTestJS, sbtTestNative,
     testJVM, testJS, testNative,
-    exampleJVM, exampleJS, exampleNative,
+    exampleJVM, exampleJS,
     minitestJVM, minitestJS,
     munitJVM, munitJS,
     scalatestJVM, scalatestJS, scalatestNative
@@ -52,7 +52,7 @@ lazy val coreJVM = core.jvm
 lazy val coreJS = core.js
 lazy val coreNative = core.native.settings(nativeSettings)
 
-lazy val example = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+lazy val example = crossProject(JVMPlatform, JSPlatform)
   .in(file("example"))
   .settings(
     standardSettings ++ noPublish ++ Seq(
@@ -62,7 +62,6 @@ lazy val example = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .dependsOn(core, runner, sbtTest)
 lazy val exampleJVM = example.jvm
 lazy val exampleJS = example.js
-lazy val exampleNative = example.native.settings(nativeSettings)
 
 lazy val runner = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .in(file("runner"))
@@ -151,11 +150,11 @@ lazy val scalatest = crossProject(JVMPlatform, JSPlatform, NativePlatform)
       )
     )
   )
-  .dependsOn(runner, core, example % Test)
+  .dependsOn(runner, core)
 
 lazy val scalatestJVM = scalatest.jvm
 lazy val scalatestJS = scalatest.js
-lazy val scalatestNative = scalatest.native
+lazy val scalatestNative =scalatest.native.settings(nativeSettings)
 
 lazy val test = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .settings(
