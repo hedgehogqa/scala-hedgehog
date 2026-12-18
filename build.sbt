@@ -27,7 +27,7 @@ lazy val hedgehog = Project(
     testJVM, testJS, testNative,
     exampleJVM, exampleJS,
     minitestJVM, minitestJS,
-    munitJVM, munitJS,
+    munitJVM, munitJS, munitNative,
     scalatestJVM, scalatestJS, scalatestNative
   )
 
@@ -125,7 +125,7 @@ lazy val minitest = crossProject(JVMPlatform, JSPlatform)
 lazy val minitestJVM = minitest.jvm
 lazy val minitestJS = minitest.js
 
-lazy val munit = crossProject(JVMPlatform, JSPlatform)
+lazy val munit = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .in(file("munit"))
   .settings(
     standardSettings ++ Seq(
@@ -137,6 +137,7 @@ lazy val munit = crossProject(JVMPlatform, JSPlatform)
 
 lazy val munitJVM = munit.jvm
 lazy val munitJS = munit.js
+lazy val munitNative = munit.native.settings(nativeSettings)
 
 lazy val scalatest = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .in(file("scalatest"))
