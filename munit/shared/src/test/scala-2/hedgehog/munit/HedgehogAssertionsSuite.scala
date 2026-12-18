@@ -141,9 +141,9 @@ class HedgehogAssertionsSuite extends FunSuite {
       Result.failure
         .log("=== Failed ===")
         .log("--- lhs ---")
-        .log("1")
+        .log(1.0.toString)
         .log("--- rhs ---")
-        .log("3")
+        .log(3.0.toString)
     },
     teardown = _ => ()
   )

@@ -13,6 +13,12 @@ val hedgehogVersion = "@VERSION@"
 libraryDependencies += "qa.hedgehog" %% "hedgehog-munit" % hedgehogVersion % Test
 ```
 
+For Scala.js, Scala Native 0.5, or a cross-project, use `%%%` to select the artifact for each platform:
+
+```scala
+libraryDependencies += "qa.hedgehog" %%% "hedgehog-munit" % hedgehogVersion % Test
+```
+
 :::info NOTE
 If you're using sbt version `1.9.0` or **lower**, you need to add the following line to your `build.sbt` file:
 ```scala
