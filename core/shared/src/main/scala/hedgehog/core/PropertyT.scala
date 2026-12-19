@@ -161,35 +161,60 @@ object PropertyT {
 
 trait PropertyTReporting {
 
-  @annotation.tailrec
   final def takeSmallestG[A, B](n: ShrinkCount, slimit: ShrinkLimit, t: Tree[A])(p: A => Boolean)(e: (ShrinkCount, A) => B): B = {
-    if (n.value < slimit.value && p(t.value)) {
-      findMap(t.children.value)(m => if (p(m.value)) some(m) else Option.empty) match {
-        case None =>
-          e(n, t.value)
-
-        case Some(m) =>
-          takeSmallestG(n.inc, slimit, m)(p)(e)
-      }
-    } else {
-      e(n, t.value)
-    }
+    val (n2, a, _) = takeSmallestOrException(n, slimit, t)(p)
+    e(n2, a)
   }
 
+  /**
+   * Like [[takeSmallestG]], but it also returns the exception that stopped the shrinking, if there was one.
+   *
+   * The children of a tree are computed lazily, so a generator function, such as the function given to `map`,
+   * can throw when a shrink is computed. Then the shrinking stops at the smallest value found so far.
+   */
+  @annotation.tailrec
+  final def takeSmallestOrException[A](n: ShrinkCount, slimit: ShrinkLimit, t: Tree[A])(p: A => Boolean): (ShrinkCount, A, Option[Exception]) =
+    if (n.value < slimit.value && p(t.value)) {
+      val next =
+        try {
+          Right(findMap(t.children.value)(m => if (p(m.value)) some(m) else Option.empty))
+        } catch {
+          case e: Exception =>
+            Left(e)
+        }
+      next match {
+        case Left(e) =>
+          (n, t.value, Some(e))
+
+        case Right(None) =>
+          (n, t.value, None)
+
+        case Right(Some(m)) =>
+          takeSmallestOrException(n.inc, slimit, m)(p)
+      }
+    } else {
+      (n, t.value, None)
+    }
+
   def takeSmallest(n: ShrinkCount, slimit: ShrinkLimit, t: Tree[Option[(Journal, Option[Result])]]): Status =
-    takeSmallestG(n, slimit, t) {
+    takeSmallestOrException(n, slimit, t) {
       case None =>
         false
 
       case Some((_, r)) =>
         r.forall(!_.success)
-    } {
-      case (_, None) =>
+    } match {
+      case (_, None, _) =>
         Status.gaveUp
 
-      case (n, Some((j, r))) =>
+      case (n, Some((j, r)), e) =>
         if (r.forall(!_.success))
-          Status.failed(n, j.logs ++ r.map(_.logs).getOrElse(Nil))
+          Status.failed(
+            n,
+            j.logs ++
+              r.map(_.logs).getOrElse(Nil) ++
+              e.map(ex => Info(s"Shrinking stopped because a shrink threw ${ex.toString}")).toList
+          )
         else
           Status.ok
     }
