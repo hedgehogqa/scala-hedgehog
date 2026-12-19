@@ -7,6 +7,8 @@ object RangeTest extends Properties {
   def tests: List[Test] =
     List(
       example("integral", testIntegral)
+    , example("reversed full Int range scales its second bound", testReversedIntRange)
+    , example("reversed full Long range scales its second bound", testReversedLongRange)
     , example("double", testFractional)
     , example("long", testLong)
     , property("double should not generate values outside of the range", testDoubleWithinRange).withTests(1000)
@@ -140,4 +142,22 @@ object RangeTest extends Properties {
         , Gen.int(Range.linearFrom(1, Int.MinValue, Int.MaxValue)) // total range
         )
     } yield i
+
+  def testReversedIntRange: Result = {
+    val r = Range.linear(Int.MaxValue, Int.MinValue)
+    Result.all(List(
+      r.bounds(Size(1)) ==== ((Int.MaxValue, 2104533975))
+    , r.bounds(Size(50)) ==== ((Int.MaxValue, 0))
+    , r.bounds(Size(100)) ==== ((Int.MaxValue, Int.MinValue))
+    ))
+  }
+
+  def testReversedLongRange: Result = {
+    val r = Range.linear(Long.MaxValue, Long.MinValue)
+    Result.all(List(
+      r.bounds(Size(1)) ==== ((Long.MaxValue, 9038904596117680291L))
+    , r.bounds(Size(50)) ==== ((Long.MaxValue, 0L))
+    , r.bounds(Size(100)) ==== ((Long.MaxValue, Long.MinValue))
+    ))
+  }
 }

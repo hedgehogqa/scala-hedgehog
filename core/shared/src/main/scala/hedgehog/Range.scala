@@ -167,13 +167,23 @@ object Range {
    * }}}
    */
   def linearFrom[A](z: A, x: A, y: A)(implicit I: Integral[A], J: IntegralPlus[A], R: NumericPlus[A]): Range[A] =
-    // Check for overflow and if we do then start using BigInt
-    if (I.lt(I.minus(y, x), I.zero) && I.gt(y, I.zero)) {
+    // Check for overflow and if we do then start using BigInt.
+    // The first check is the original one. It also sends reversed ranges with a positive `y` to `BigInt`,
+    // and it stays, so that those ranges keep the values they had.
+    if ((I.lt(I.minus(y, x), I.zero) && I.gt(y, I.zero)) || reversedMinusOverflows(y, x)) {
       linearFrom_(J.toBigInt(z), J.toBigInt(x), J.toBigInt(y))
         .map(J.fromBigInt)
     } else {
       linearFrom_(z, x, y)
     }
+
+  /**
+   * Check whether `y - x` overflows when `y < x`. Then `y - x` must be
+   * negative, but for a reversed full-width range such as
+   * `Range.linear(Int.MaxValue, Int.MinValue)` it wraps to a positive value.
+   */
+  private def reversedMinusOverflows[A](y: A, x: A)(implicit I: Integral[A]): Boolean =
+    I.lt(y, x) && I.gteq(I.minus(y, x), I.zero)
 
   def linearFrom_[A : Integral : NumericPlus](z: A, x: A, y: A): Range[A] =
     Range(z, sz => (
