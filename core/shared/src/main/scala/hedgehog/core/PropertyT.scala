@@ -235,10 +235,12 @@ trait PropertyTReporting {
     }
 
   def report(config: PropertyConfig, size0: Option[Size], seed0: Seed, p: PropertyT[Result]): Report = {
+    // A test limit below 1 runs no tests, so the size calculation uses at least 1 to avoid a division by zero
+    val sizeTestLimit = Math.max(1, config.testLimit.value)
     // Increase the size proportionally to the number of tests to ensure better coverage of the desired range
-    val sizeInc = Size(Math.max(1, Size.max / config.testLimit.value))
+    val sizeInc = Size(Math.max(1, Size.max / sizeTestLimit))
     // Start the size at whatever remainder we have to ensure we run with "max" at least once
-    val sizeInit = Size((Size.max % Math.min(config.testLimit.value, Size.max)) + sizeInc.value)
+    val sizeInit = Size((Size.max % Math.min(sizeTestLimit, Size.max)) + sizeInc.value)
     @annotation.tailrec
     def loop(successes: SuccessCount, discards: DiscardCount, size: Size, seed: Seed, coverage: Coverage[CoverCount], examples: Examples): Report =
       if (successes.value >= config.testLimit.value)
