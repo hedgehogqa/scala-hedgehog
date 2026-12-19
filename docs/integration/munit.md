@@ -6,7 +6,7 @@ slug: '/integration-munit'
 ---
 ## MUnit
 
-Scala Hedgehog provides an integration module for [munit](https://scalameta.org/munit/). This allows you to define property-based and example-based Hedgehog tests within a munit test suite. If you use this integration, you won't need to Scala Hedgehog sbt testing extension, because you're using the one provided by munit:
+Scala Hedgehog provides an integration module for [munit](https://scalameta.org/munit/). This allows you to define property-based Hedgehog tests within a munit test suite. If you use this integration, you don't need the Scala Hedgehog sbt testing extension, because munit runs the tests:
 
 ```scala
 val hedgehogVersion = "@VERSION@"
@@ -20,14 +20,10 @@ libraryDependencies += "qa.hedgehog" %%% "hedgehog-munit" % hedgehogVersion % Te
 ```
 
 :::info NOTE
-If you're using sbt version `1.9.0` or **lower**, you need to add the following line to your `build.sbt` file:
+sbt `1.5.0` and higher detect munit by default. If you're using a lower sbt version, add the following line to your `build.sbt` file:
 ```scala
-testFrameworks += TestFramework("hedgehog.sbt.Framework")
+testFrameworks += new TestFramework("munit.Framework")
 ```
-:::
-
-:::info NOTE
-For sbt version `1.9.1` or **higher**, this step is not necessary, as [Hedgehog is supported by default](https://github.com/sbt/sbt/pull/7287).
 :::
 
 Here's an example of using `hedgehog-munit`:
@@ -42,14 +38,27 @@ class ReverseSuite extends HedgehogSuite {
       xs <- Gen.alpha.list(Range.linear(0, 100)).forAll
     } yield assertEquals(xs.reverse.reverse, xs)
   }
-  
+
   test("reverse hello") {
-    withMunitAssertions{ assertions =>
-	  assertions.assertEquals("hello".reverse, "olleh")
-	}
-    "hello".reverse ==== "olleh"
+    withMunitAssertions { assertions =>
+      assertions.assertEquals("hello".reverse, "olleh")
+    }
   }
 }
 ```
 
 `HedgehogSuite` provides `munit`-like assertions, along with all the `hedgehog.Result` methods and members, that return results in the standard hedgehog report format while satisfying munit's exception-based test failures.
+
+Inside `HedgehogSuite`, `assertEquals` and the other assertions return a `hedgehog.Result`, so they fail a test only in a `property`. In a plain munit `test`, munit discards the returned value, so use `withMunitAssertions` to get munit's own assertions, which throw on failure.
+
+`property` takes an optional second argument, a `PropertyConfig => PropertyConfig` function, which changes the configuration of that property:
+
+```scala
+import hedgehog.core.SuccessCount
+
+property("reverse alphabetic strings", _.copy(testLimit = SuccessCount(500))) {
+  for {
+    xs <- Gen.alpha.list(Range.linear(0, 100)).forAll
+  } yield assertEquals(xs.reverse.reverse, xs)
+}
+```

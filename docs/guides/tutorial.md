@@ -14,6 +14,7 @@ slug: '/guides-tutorial'
   - [Just a library](#just-a-library)
 - [Properties](#properties)
   - [Results](#results)
+    - [Failure locations](#failure-locations)
     - [Logging](#logging)
     - [Combining](#combining)
   - [Generators](#generators)
@@ -114,8 +115,8 @@ _just_ a library. Let's run our first property directly using the API.
 
 ```scala
 scala> import hedgehog._
-scala> Property.checkRandom(Spec.propConcatLists).value
-res0: hedgehog.core.Report = Report(SuccessCount(100),DiscardCount(0),OK)
+scala> Property.checkRandom(hedgehog.core.PropertyConfig.default, Spec.propConcatLists)
+res0: hedgehog.core.Report = Report(SuccessCount(100),DiscardCount(0),Coverage(Map()),Examples(Map()),OK)
 ```
 
 We can see that the test output is returned as pure data.
@@ -371,9 +372,9 @@ val complexProp: Property =
 ```
 
 ```
-- Spec.property: Falsified after 0 passed tests.
-> m: 0
-> n: 0
+- Spec.property: Falsified after 0 passed tests
+> m: 1
+> n: 1
 > src/test/scala/Spec.scala:10
 > at Spec.property(Spec.scala:10)
 > result not sum
@@ -407,9 +408,9 @@ is added to the combined property to record the result of the multiplication.
 When we check the property, Hedgehog tells us the following:
 
 ```
-- Spec$.example: Falsified after 0 passed tests.
+- Spec$.example: Falsified after 0 passed tests
 > n: 1
-> n: 1
+> m: 1
 > src/test/scala/Spec.scala:11
 > at Spec$.example(Spec.scala:11)
 > lt1
@@ -474,7 +475,7 @@ object can be used to create or modify the behaviour of such generator
 functions.
 
 Let's see how to create a new generator. The best way to do it is to use the
-generator combinators that exist in the `hedgehoge.Gen` module. These can
+generator combinators that exist in the `hedgehog.Gen` module. These can
 be combined using a for-comprehension. Suppose you need a generator which
 generates a tuple that contains two random integer values, one of them being at
 least twice as big as the other. The following definition does this:
@@ -496,22 +497,22 @@ def vowel: Gen[Char] =
 ```
 
 The `element1` method creates a generator that randomly picks one of its
-parameters each time it generates a value. Notice that plain values are
-implicitly converted to generators (which always generates that value) if
-needed.
+parameters each time it generates a value.
 
 The distribution is uniform, but if you want to control it you can use the
-`frequency1` combinator:
+`frequency1` combinator. `frequency1` takes pairs of a weight and a generator.
+Plain values are not converted to generators implicitly, so use `Gen.constant`
+to make a generator that always generates one value:
 
 ```scala
 def vowel: Gen[Char] =
   Gen.frequency1(
-    (3, 'A')
-  , (4, 'E')
-  , (2, 'I')
-  , (3, 'O')
-  , (1, 'U')
-  , (1, 'Y')
+    (3, Gen.constant('A'))
+  , (4, Gen.constant('E'))
+  , (2, Gen.constant('I'))
+  , (3, Gen.constant('O'))
+  , (1, Gen.constant('U'))
+  , (1, Gen.constant('Y'))
   )
 ```
 
@@ -543,11 +544,35 @@ def genTree: Gen[Tree] =
   Gen.choice1(genLeaf, genNode)
 ```
 
+Here `genLeaf` and `genNode` already have the type `Gen[Tree]`. `Gen` is
+invariant, so a `Gen[Leaf.type]` or a `Gen[Node]` is not a `Gen[Tree]`. If you
+have generators of the subtypes, use `widen` to change them to a generator of
+the supertype:
+
+```scala
+val genLeaf2: Gen[Leaf.type] =
+  Gen.constant(Leaf)
+
+def genNode2: Gen[Node] =
+  for {
+    v <- Gen.int(Range.linear(-100, 100))
+    left <- genTree2
+    right <- genTree2
+  } yield Node(left, right, v)
+
+def genTree2: Gen[Tree] =
+  Gen.choice1(genLeaf2.widen[Tree], genNode2.widen[Tree])
+```
+
+Give the target type to `widen` explicitly. On Scala 2, the compiler can infer
+an unwanted type such as `Tree with Product with Serializable` if you leave it
+out. `widen` does not change the generated values or how they shrink.
+
 We can now generate a sample tree:
 
 ```scala
 def testTree: Property =
-  forAll {
+  for {
     t <- genTree.forAll
   } yield {
     println(t)
@@ -584,7 +609,7 @@ It might be annoying to deal with a list of characters, which is where the
 `Gen.string` function comes in handy.
 
 ```scala
-def genStringList: Gen[String] =
+def genString: Gen[String] =
   Gen.string(Gen.alpha, Range.linear(0, 10))
 ```
 
@@ -600,7 +625,6 @@ val propMakeList: Property =
       .ensure(n => n % 2 == 0)
       .forAll
   } yield List.fill(n)("").length ==== n
-}
 ```
 
 Now Hedgehog will only care for the cases when `n` is even.
@@ -620,7 +644,7 @@ def propTrivial: Property =
 ```
 
 ```
-> Gave up after only 55 passed tests. 100 were discarded
+> Gave up after only 55 passed test. 100 were discarded
 ```
 
 It is possible to tell Hedgehog to try harder when it generates test cases,
@@ -688,7 +712,7 @@ Now, run the tests:
 > List(0)
 ```
 
-Notice in particular the `i: List(0, 0)`, which captures the
+Notice in particular the `l: List(0,0)`, which captures the
 smallest possible value that doesn't satisfy the invalid property.
 
 Let's try that again, but let's see what else it tried.
@@ -696,7 +720,7 @@ Let's try that again, but let's see what else it tried.
 ```scala
 def p1: Property =
   for {
-    l <- Gen.int(Range.linearFrom(0, -100, 100)).list(Range.linear(0, 100)).log("i")
+    l <- Gen.int(Range.linearFrom(0, -100, 100)).list(Range.linear(0, 100)).log("l")
   } yield {
     println(l)
     l ==== l.distinct
@@ -795,10 +819,13 @@ Using `cover` you may also specify a minimum coverage percentage for the given c
 Finally:
 
 * `label(name)` is an alias for `classify(name, _ => true)`, and
-* `collect` is an alias for `labal` using the value's `toString` as the classification (label name)
+* `collect` is an alias for `label` using the value's `toString` as the classification (label name)
 
 
 ## State
 
 For a separate tutorial on state-based property testing please continue
 [here](state-tutorial.md).
+
+[QuickCheck]: https://hackage.haskell.org/package/QuickCheck
+[ScalaCheck]: https://scalacheck.org

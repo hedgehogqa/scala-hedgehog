@@ -14,7 +14,7 @@ Please feel to play along and tinker with the code.
 
 ```
 $ ./sbt
-> example/runMain hedgehog.examples.state.CRTest
+> exampleJVM/runMain hedgehog.examples.state.CRTest
 ```
 
 ## The Problem
@@ -85,11 +85,11 @@ def gen(s: State): Option[Gen[Read]] =
 So far everything lines up just like before:
 
 ```scala
-def execute(i: Create): Either[String, CRId] =
-  Right(cr.create(i.key, i.value))
+def execute(env: Environment, i: Create): Either[String, CRId] =
+  Right(cr.create(i.value))
 
-def execute(i: Read): Either[String, Option[String]] =
-  Right(cr.read(i.key))
+def execute(env: Environment, i: Read): Either[String, Option[String]] =
+  Right(cr.read(i.id))
 ```
 
 ### Update
@@ -99,11 +99,11 @@ def update(s: State, i: Create, o: Var[CRId]): State =
   s.copy(map = s.map + (o -> i.value))
 
 // There are no side-effects for get, so nothing to do
-def update(s: State, i: Read): State =
+def update(s: State, i: Read, o: Var[Option[String]]): State =
   s
 ```
 
-Hang on, what's that `Var[CRid]` doing?!? Why isn't it just a concrete `CRId`?
+Hang on, what's that `Var[CRId]` doing?!? Why isn't it just a concrete `CRId`?
 That code doesn't even compile!
 
 ### WTF
@@ -122,15 +122,17 @@ we need the _concrete_ values do we get access to the `Environment` to look
 them up.
 
 Here is the relevant data types, that should hopefully make more sense now?
+This is a simplified sketch. The real `Var` has a private constructor, and its
+`get` calls `env.reify`, which also checks the type of the value.
 
 ```scala
 case class Name(value: Int)
 
-case class Environment(map: Map[Name, Any])
+case class Environment(value: Map[Name, Any])
 
 case class Var[A](name: Name) {
-  def get(env: Env): A =
-    env.map(name)
+  def get(env: Environment): A =
+    env.value(name).asInstanceOf[A]
 }
 ```
 
@@ -144,6 +146,15 @@ case class State(map: Map[Var[CRId], String])
 case class Read(id: Var[CRId])
 ```
 
+The `Read` command must also return each `Var` in its input from `vars`.
+Hedgehog uses this list when it shrinks. If a `Var` is missing from the list,
+the test can fail with a missing variable error.
+
+```scala
+override def vars(i: Read): List[Var[_]] =
+  List(i.id)
+```
+
 ### Execute (take 2)
 
 So let's try that again. Note that we now use `Environment` in the `Read`
@@ -151,10 +162,10 @@ version to `get` the concrete `CRId` returned from `create`.
 
 ```scala
 def execute(env: Environment, i: Create): Either[String, CRId] =
-  Right(cr.create(i.key, i.value))
+  Right(cr.create(i.value))
 
 def execute(env: Environment, i: Read): Either[String, Option[String]] =
-  Right(cr.read(i.key.get(env)))
+  Right(cr.read(i.id.get(env)))
 ```
 
 ### Ensure
@@ -168,7 +179,7 @@ def ensure(env: Environment, s0: State, s1: State, i: Create, o: CRId): Result =
   Result.success
 
 def ensure(env: Environment, s0: State, s1: State, i: Read, o: Option[String]): Result =
-  s1.map.get(i.key) ==== o
+  s1.map.get(i.id) ==== o
 ```
 
 ## Debugging

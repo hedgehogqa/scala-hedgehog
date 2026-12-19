@@ -13,6 +13,7 @@ are largely syntactic.
 - [Properties](#properties)
 - [Gen](#gen)
 - [Arbitrary](#arbitrary)
+- [Shrink](#shrink)
 
 
 ## Properties
@@ -76,6 +77,12 @@ Some basic rules:
 - `Gen.const` is now `Gen.constant`
 - `Arbitrary.arbitrary[Int]` is now `Gen.int(Range.linear(min, max))`
 - `Gen.oneOf` is now `Gen.choice1`
+- `Gen.choose(min, max)` is now `Gen.int(Range.constant(min, max))` (or
+  `Gen.long`, `Gen.double` and so on)
+- ScalaCheck `Gen` is covariant, but Hedgehog `Gen` is invariant. A
+  `Gen[Leaf.type]` is not a `Gen[Tree]`. Use `widen` (for example
+  `genLeaf.widen[Tree]`) or a type annotation to get a generator of the
+  supertype.
 
 It's important to note that there are no more "default" `Arbitrary` instances
 to summon. You _must_ decided what kind of `int` or `String` you want to
@@ -101,12 +108,12 @@ def genTree: Gen[Tree] = Gen.oneOf(genLeaf, genNode)
 val genLeaf = Gen.constant(Leaf)
 
 val genNode = for {
-  v <- Gen.int(Range.linear(Integer.MaxValue, Integer.MinValue))
+  v <- Gen.int(Range.linear(Int.MinValue, Int.MaxValue))
   left <- genTree
   right <- genTree
 } yield Node(left, right, v)
 
-def genTree: Gen[Tree] = Gen.choice1(genLeaf, genNode)
+def genTree: Gen[Tree] = Gen.choice1(genLeaf.widen[Tree], genNode.widen[Tree])
 ```
 
 
@@ -143,20 +150,23 @@ implicit def arbTree[T](implicit a: Arbitrary[T]): Arbitrary[Tree[T]] = Arbitrar
 ```scala
 def genTree[T](g: Gen[T]): Gen[Tree[T]] = {
 
-  val genLeaf = for(e <- g) yield Leaf(e)
+  val genLeaf: Gen[Tree[T]] = for(e <- g) yield Leaf(e)
 
-  def genInternal(sz: Size): Gen[Tree[T]] = for {
-    n <- Gen.choose(sz.value/3, sz.value/2)
-    c <- sizedTree(sz.value/2).list(Range.linear(0, n))
+  def genInternal(sz: Int): Gen[Tree[T]] = for {
+    n <- Gen.int(Range.constant(sz/3, sz/2))
+    c <- sizedTree(sz/2).list(Range.singleton(n))
   } yield Internal(c)
 
-  def sizedTree(sz: Size) =
-    if(sz.value <= 0) genLeaf
+  def sizedTree(sz: Int): Gen[Tree[T]] =
+    if(sz <= 0) genLeaf
     else Gen.frequency1((1, genLeaf), (3, genInternal(sz)))
 
-  Gen.sized(sz => sizedTree(sz))
+  Gen.sized(sz => sizedTree(sz.value))
 }
 ```
+
+The helper functions take an `Int`, not a `Size`. `Size` is always between 1
+and 100, and `Size(0)` wraps to `Size(100)`, so a `Size` cannot count down to 0.
 
 
 ## Shrink
@@ -173,7 +183,7 @@ implicit def arbData: Arbitrary[Data] =
     for {
       s <- arbitrary[String]
       i <- arbitrary[Int]
-    } yield Data(a, i)
+    } yield Data(s, i)
   }
 
 implicit def shrink: Shrink[Data] =
@@ -192,14 +202,14 @@ def genData: Gen[Data] =
   for {
     s <- Gen.string(Gen.unicode, Range.linear(0, 100))
     i <- Gen.int(Range.linear(-100, 100))
-  } yield Data(a, i)
+  } yield Data(s, i)
 ```
 
 
 
 [ScalaCheck]: https://www.scalacheck.org/
 [ScalaCheck Guide]: https://github.com/typelevel/scalacheck/blob/main/doc/UserGuide.md#the-arbitrary-generator
-[forAll]: https://github.com/hedgehogqa/scala-hedgehog/search?q=%22def+forAll%22&unscoped_q=%22def+forAll%22
-[extra]: https://github.com/hedgehogqa/scala-hedgehog/tree/master/core/src/main/scala/hedgehog/extra
-[label]: https://github.com/typelevel/scalacheck/search?q=%22def+label%22&unscoped_q=%22def+label%22
-[log]: https://github.com/hedgehogqa/scala-hedgehog/search?q=%22def+log%22&unscoped_q=%22def+log%22
+[forAll]: https://github.com/hedgehogqa/scala-hedgehog/blob/master/core/shared/src/main/scala/hedgehog/core/GenT.scala
+[extra]: https://github.com/hedgehogqa/scala-hedgehog/tree/master/core/shared/src/main/scala/hedgehog/extra
+[label]: https://github.com/typelevel/scalacheck/blob/main/core/shared/src/main/scala/org/scalacheck/Prop.scala
+[log]: https://github.com/hedgehogqa/scala-hedgehog/blob/master/core/shared/src/main/scala/hedgehog/core/Result.scala
