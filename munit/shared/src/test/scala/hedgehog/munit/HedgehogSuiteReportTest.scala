@@ -1,7 +1,7 @@
 package hedgehog
 package munit
 
-import hedgehog.core.{DiscardCount, Info, SourcePos}
+import hedgehog.core.{DiscardCount, Info, PropertyConfig, SourcePos, SuccessCount}
 
 import _root_.munit.{Exceptions, FailException}
 
@@ -85,6 +85,41 @@ class HedgehogSuiteReportTest extends _root_.munit.FunSuite {
       "Gave up after only 0 passed test. 3 were discarded"
     )
   }
+
+  test("property applies the withConfig function once") {
+    var calls = 0
+    val suite = new HedgehogSuite {
+      property("passes", { c => calls += 1; c }) {
+        Property.point(Result.success)
+      }
+    }
+    runOnlyTestBody(suite).map(_ => assertEquals(calls, 1))
+  }
+
+  test("property runs the number of tests that withConfig sets") {
+    var runs = 0
+    val suite = new HedgehogSuite {
+      property(
+        "passes",
+        c => c.copy(testLimit = SuccessCount(c.testLimit.value + 1))
+      ) {
+        Gen.int(Range.linear(0, 10)).forAll.map { _ =>
+          runs += 1
+          Result.success
+        }
+      }
+    }
+    val expected = PropertyConfig.default.testLimit.value + 1
+    runOnlyTestBody(suite).map(_ => assertEquals(runs, expected))
+  }
+
+  private def runOnlyTestBody(suite: HedgehogSuite): Future[Unit] =
+    suite.munitTests().toList match {
+      case t :: Nil =>
+        t.body().map(_ => ())
+      case ts =>
+        Future.failed(new AssertionError(s"Expected one test but got ${ts.length.toString}"))
+    }
 
   test("a passed property does not fail") {
     val suite = new HedgehogSuite {
