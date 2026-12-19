@@ -17,7 +17,17 @@ object PropertyTest extends Properties {
     , property("matchPatternExample", matchPatternExample)
     , property("matchMoreThanOnePatternExample", matchMoreThanOnePatternExample)
     , property("matchShouldFailureForNonMatchingCaseExample", matchShouldFailureForNonMatchingCaseExample)
+    , example("a test limit of 0 passes with 0 tests", testZeroTestLimit)
     )
+
+  def testZeroTestLimit: Result = {
+    val r = Property.check(
+      PropertyConfig.default.copy(testLimit = SuccessCount(0)),
+      Property.point(Result.success),
+      Seed.fromLong(5489)
+    )
+    (r.status ==== Status.ok) and (r.tests ==== SuccessCount(0))
+  }
 
   def example1: Result = {
     val seed = Seed.fromLong(5489)
