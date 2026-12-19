@@ -53,7 +53,7 @@ prop_unix_sort =
 ```
 
 To simplify this, and to reduce surprises, the final result in the Scala version is now a separate
-[Result](https://github.com/hedgehogqa/scala-hedgehog/blob/master/core/src/main/scala/hedgehog/core/Result.scala) value,
+[Result](https://github.com/hedgehogqa/scala-hedgehog/blob/master/core/shared/src/main/scala/hedgehog/core/Result.scala) value,
 which forces a single, final assertion to be returned.
 
 ```scala
@@ -61,9 +61,12 @@ def propUnixSort: Property =
   for {
     values0 <- Gen.alpha.list(Range.linear(0, 100)).forAll
   } yield {
-    val dir = java.io.Files.createTempDirectory(getClass.getSimpleName).toFile
+    val dir = java.nio.file.Files.createTempDirectory(getClass.getSimpleName).toFile
     try {
-      values0 ==== values
+      // `runUnixSort` is a helper that you write. It writes `values0` to a file in `dir`,
+      // runs the Unix `sort` command on that file and reads the result back.
+      val values = runUnixSort(dir, values0)
+      values0.sorted ==== values
     } finally {
       dir.delete()
     }
@@ -88,8 +91,8 @@ Here is an example of re-using the same method with both a property and a "golde
 ```scala
   def tests: List[Test] =
     List(
-      property(propReverse)
-    , example(propReverse.test(List('a', 'b', 'c')))
+      property("reverse", propReverse.property)
+    , example("reverse example", propReverse.test(List('a', 'b', 'c')))
     )
 ```
 

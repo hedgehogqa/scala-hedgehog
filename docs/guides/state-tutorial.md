@@ -13,7 +13,7 @@ Please feel to play along and tinker with the code.
 
 ```
 $ ./sbt
-> example/runMain hedgehog.examples.state.KVTest
+> exampleJVM/runMain hedgehog.examples.state.KVTest
 ```
 
 ## The Problem
@@ -35,8 +35,8 @@ Now let's write some normal property tests to test it:
 ```scala
 def testPut(kv: KV): Property =
   for {
-    k <- genKey
-    v <- genValue
+    k <- genKey.forAll
+    v <- genValue.forAll
   } yield {
     kv.put(k, v)
     kv.get(k) ==== Some(v)
@@ -44,7 +44,7 @@ def testPut(kv: KV): Property =
 
 def testGetMissing(kv: KV): Property =
   for {
-    v <- genValue
+    k <- genKey.forAll
   } yield {
     kv.get(k) ==== None
   }
@@ -99,13 +99,20 @@ def command(kv: KV): CommandIO[State] =
 
     def gen(s: State): Option[Gen[Input]]
 
-    def execute(i: Input): Either[String, Output]
+    def execute(env: Environment, i: Input): Either[String, Output]
 
-    def update(s: State, i: Input): State
+    def update(s: State, i: Input, o: Var[Output]): State
 
-    def ensure(s0: State, s1: State, i: Input, o: Output): Result
+    def ensure(env: Environment, s0: State, s1: State, i: Input, o: Output): Result
   }
 ```
+
+Write one such function for each command. In this tutorial they are
+`commandPut(kv)` for `Put` and `commandGet(kv)` for `Get`.
+
+The `env: Environment` and `o: Var[Output]` parameters are not necessary for
+this example. Ignore them for now. The [Vars](#vars) section below tells you
+more about them.
 
 ### Gen
 
@@ -177,10 +184,10 @@ This is the easy bit, just call our operation. Note the lack of our model/state,
 you can also interact with the "real world".
 
 ```scala
-def execute(i: Put): Either[String, Unit] =
+def execute(env: Environment, i: Put): Either[String, Unit] =
   Right(kv.put(i.key, i.value))
 
-def execute(i: Get): Either[String, Option[String]] =
+def execute(env: Environment, i: Get): Either[String, Option[String]] =
   Right(kv.get(i.key))
 ```
 
@@ -189,11 +196,11 @@ def execute(i: Get): Either[String, Option[String]] =
 This is where we need to "model" what we expect that operation to do in our pure state.
 
 ```scala
-def update(s: State, i: Put): State =
+def update(s: State, i: Put, o: Var[Unit]): State =
   s.copy(map = s.map + (i.key -> i.value))
 
 // There are no side-effects for get, so nothing to do
-def update(s: State, i: Get): State =
+def update(s: State, i: Get, o: Var[Option[String]]): State =
   s
 ```
 
@@ -208,10 +215,10 @@ the input value.
 
 ```scala
 // Almost the reverse of update, for side-effect operations we may not observe anything just yet
-def ensure(s0: State, s1: State, i: Put, o: Unit): Result =
+def ensure(env: Environment, s0: State, s1: State, i: Put, o: Unit): Result =
   Result.success
 
-def ensure(s0: State, s1: State, i: Get, o: Option[String]): Result =
+def ensure(env: Environment, s0: State, s1: State, i: Get, o: Option[String]): Result =
   s1.map.get(i.key) ==== o
 ```
 
@@ -232,7 +239,7 @@ So the final piece is to hook up all our commands to form a property. It would l
 
 ```scala
 def testKVFileSequential: Property = {
-  val root = File("tmpdir")
+  val root = new File("tmpdir")
   // Create a simple file-system KV store
   val kv = KV.file(root)
   sequential(
@@ -241,7 +248,7 @@ def testKVFileSequential: Property = {
     // Out initial state to be used for each test run
     , State(Map())
     // The list of commands
-    , List(putCommand, getCommand)
+    , List(commandPut(kv), commandGet(kv))
     // Any cleanup code for the real-world, which in this case is to delete the KV file root for each test run
     , () => root.delete()
     )
@@ -284,7 +291,7 @@ def genKey : Gen[String] =
   for {
     c <- Gen.lower
     s <- Gen.string(Gen.choice1(Gen.lower, Gen.constant('/')), Range.linear(0, 10))
-  } yield c + s
+  } yield c +: s
 ```
 
 #### Leaky File Abstraction
@@ -331,8 +338,8 @@ def testParallel: Property = {
       Range.linear(1, 10)
     // This is now required. It specifies the range of command we want to generate for each parallel branch (see below)
     , Range.linear(1, 10)
-    , State.default
-    , commands(kv)
+    , State(Map())
+    , List(commandPut(kv), commandGet(kv))
     , () => root.delete()
     )
 }
@@ -391,7 +398,7 @@ property testing? I highly doubt it!
 One thing I have left-off is probably the most confusing aspect of the hedgehog
 implementation of state-based testing (it doesn't exist in ScalaCheck for
 example). This is that we have to deal with something called `Var` and
-`Environment`. These are visible in the `execute`, `update` and `ensure`
+`Environment`. You saw them in the `execute`, `update` and `ensure`
 functions:
 
 ```scala

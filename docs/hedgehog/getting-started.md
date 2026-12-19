@@ -27,6 +27,17 @@ libraryDependencies ++= Seq(
 ).map(_ % Test)
 
 ```
+
+For Scala.js, Scala Native, or a cross-project, use `%%%` to select the artifact for each platform:
+
+```scala
+libraryDependencies ++= Seq(
+  "qa.hedgehog" %%% "hedgehog-core" % hedgehogVersion,
+  "qa.hedgehog" %%% "hedgehog-runner" % hedgehogVersion,
+  "qa.hedgehog" %%% "hedgehog-sbt" % hedgehogVersion
+).map(_ % Test)
+```
+
 > Supported Scala Versions: @SUPPORTED_SCALA_VERSIONS@
 
 ### SBT Source Dependency
@@ -40,10 +51,12 @@ val hedgehogUri = uri("https://github.com/hedgehogqa/scala-hedgehog.git#" + hedg
 
 lazy val root =
   (project in file("."))
-    .dependsOn(ProjectRef(hedgehogUri, "core"))
-    .dependsOn(ProjectRef(hedgehogUri, "runner"))
-    .dependsOn(ProjectRef(hedgehogUri, "sbt-test"))
+    .dependsOn(ProjectRef(hedgehogUri, "coreJVM"))
+    .dependsOn(ProjectRef(hedgehogUri, "runnerJVM"))
+    .dependsOn(ProjectRef(hedgehogUri, "sbtTestJVM"))
 ```
+
+The modules are cross-projects, so each platform has its own project ID. For Scala.js, use `coreJS`, `runnerJS` and `sbtTestJS`. For Scala Native, use `coreNative`, `runnerNative` and `sbtTestNative`.
 
 NOTE: Depending on your scala version(s) SBT might [not resolve](https://github.com/sbt/sbt/issues/2901).
 
@@ -95,5 +108,5 @@ object PropertyTest extends Properties {
 
 ## Guides
 
-[Guides](guides/)
+[Guides](../guides/guides.md)
 
