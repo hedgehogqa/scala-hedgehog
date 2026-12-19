@@ -18,9 +18,12 @@ sealed abstract case class Size private (value: Int) {
 
   /**
    * Scale a size using the golden ratio.
+   *
+   * The result is at least 1. Without that limit, size 1 scales to 0, and
+   * `Size(0)` wraps to the largest size, 100.
    */
   def golden: Size =
-    Size((value * 0.61803398875).toInt)
+    Size(math.max(1, (value * 0.61803398875).toInt))
 }
 
 object Size {
