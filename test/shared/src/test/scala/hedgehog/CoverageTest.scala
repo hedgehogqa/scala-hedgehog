@@ -10,6 +10,8 @@ object CoverageTest extends Properties {
       example("test cover passes", testCoverPass)
     , example("test cover fails", testCoverFail)
     , example("test cover fractional percentages", testCoverFractionalPercentages)
+    , example("a label that never matches passes", testClassifyNeverMatches)
+    , example("a label on a property with no logs passes", testLabelWithoutLogs)
     )
 
   def testCoverPass: Result = {
@@ -45,6 +47,25 @@ object CoverageTest extends Properties {
           Result.failure.log(s.toString)
       }
     ))
+  }
+
+  def testClassifyNeverMatches: Result = {
+    val g =
+      for {
+        _ <- Gen.int(Range.linear(0, 10)).forAll
+          .classify("never", _ => false)
+      } yield Result.success
+
+    Property.check(PropertyConfig.default, g, Seed.fromLong(5489)).status ==== Status.ok
+  }
+
+  def testLabelWithoutLogs: Result = {
+    val g =
+      for {
+        _ <- Gen.int(Range.linear(0, 10)).lift.label("always")
+      } yield Result.success
+
+    Property.check(PropertyConfig.default, g, Seed.fromLong(5489)).status ==== Status.ok
   }
 
   // We generate a random number between 1 and 10,000.

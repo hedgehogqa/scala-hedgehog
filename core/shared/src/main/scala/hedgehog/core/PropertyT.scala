@@ -247,10 +247,8 @@ trait PropertyTReporting {
         // we've hit the test limit
         Coverage.split(coverage, successes) match {
           case (_, Nil) =>
-            if (examples.examples.exists(_._2.isEmpty))
-              Report(successes, discards, coverage, examples, Status.failed(ShrinkCount(0), List("Insufficient examples.")))
-            else
-              Report(successes, discards, coverage, examples, OK)
+            // The examples are only shown in the coverage report. A label with no example does not fail the property.
+            Report(successes, discards, coverage, examples, OK)
           case _ =>
             Report(successes, discards, coverage, examples, Status.failed(ShrinkCount(0), List("Insufficient coverage.")))
         }
