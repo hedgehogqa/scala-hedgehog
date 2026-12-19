@@ -2,7 +2,7 @@ package hedgehog.minitest
 
 import minitest.SimpleTestSuite
 import minitest.api.{DefaultExecutionContext, Result => MResult}
-import hedgehog.core.{DiscardCount, Info, SourcePos}
+import hedgehog.core.{DiscardCount, Info, PropertyConfig, SourcePos, SuccessCount}
 import hedgehog._
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -88,6 +88,46 @@ object HedgehogSupportReportTest extends SimpleTestSuite {
       suite,
       "Gave up after only 0 passed test. 3 were discarded"
     )
+  }
+
+  private def assertSuccess(suite: SimpleTestSuite): Future[Unit] =
+    runOnlyTest(suite).map {
+      case MResult.Success(_) => ()
+      case other => fail(s"Expected a success but got $other")
+    }
+
+  testAsync("property applies the withConfig function once") {
+    var calls = 0
+    val suite = new SimpleTestSuite with HedgehogSupport {
+      property("passes", { c => calls += 1; c }) {
+        Property.point(Result.success)
+      }
+    }
+    assertSuccess(suite).map(_ => assertEquals(calls, 1))
+  }
+
+  testAsync("example applies the withConfig function once") {
+    var calls = 0
+    val suite = new SimpleTestSuite with HedgehogSupport {
+      example("passes", { c => calls += 1; c }) {
+        Result.success
+      }
+    }
+    assertSuccess(suite).map(_ => assertEquals(calls, 1))
+  }
+
+  testAsync("property runs the number of tests that withConfig sets") {
+    var runs = 0
+    val suite = new SimpleTestSuite with HedgehogSupport {
+      property("passes", c => c.copy(testLimit = SuccessCount(c.testLimit.value + 1))) {
+        Gen.int(Range.linear(0, 10)).forAll.map { _ =>
+          runs += 1
+          Result.success
+        }
+      }
+    }
+    val expected = PropertyConfig.default.testLimit.value + 1
+    assertSuccess(suite).map(_ => assertEquals(runs, expected))
   }
 
   testAsync("a passed property does not fail") {

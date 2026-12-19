@@ -13,14 +13,14 @@ trait HedgehogSupport { self: SimpleTestSuite =>
       prop: => Property
   ): Unit = {
     val t = hedgehog.runner.property(name, prop).config(withConfig)
-    test(name)(check(t, t.withConfig(PropertyConfig.default)))
+    test(name)(check(t, PropertyConfig.default))
   }
 
   def example(name: String, withConfig: PropertyConfig => PropertyConfig = identity)(
       result: => Result
   ): Unit = {
     val t = hedgehog.runner.example(name, result).config(withConfig)
-    test(name)(check(t, t.withConfig(PropertyConfig.default)))
+    test(name)(check(t, PropertyConfig.default))
   }
 
   private def check(test: Test, config: PropertyConfig): Unit = {

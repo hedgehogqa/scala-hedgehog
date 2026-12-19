@@ -33,7 +33,7 @@ abstract class HedgehogSuite extends FunSuite with HedgehogAssertions {
       prop: => Property
   )(implicit loc: Location): Unit = {
     val t = hedgehog.runner.property(name, prop).config(withConfig)
-    test(name)(check(t, t.withConfig(PropertyConfig.default)))
+    test(name)(check(t, PropertyConfig.default))
   }
 
   private def check(test: hr.Test, config: PropertyConfig)(implicit
