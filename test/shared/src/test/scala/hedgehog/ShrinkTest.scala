@@ -13,6 +13,8 @@ object ShrinkTest extends Properties {
     , example("list", testList)
     , example("removes", testRemoves)
     , property("listLazy matches list", testListLazyMatchesList)
+    , example("a generator that throws while shrinking gives a failure", testThrowWhileShrinking)
+    , example("a generator that throws while shrinking an example does not throw", testThrowWhileShrinkingExample)
     )
 
   // https://github.com/hedgehogqa/scala-hedgehog/issues/66
@@ -56,6 +58,36 @@ object ShrinkTest extends Properties {
         Result.assert(d <= f) and Result.assert(f <= x)
       ))
     }
+  }
+
+  /** The origin of the range is 0, so the first shrink of every value is 0,
+    * and the generator throws for 0. The value is never 0 before shrinking.
+    */
+  def testThrowWhileShrinking: Result = {
+    val gen = Gen.int(Range.constantFrom(0, 10, 100)).map(x => 1000 / x)
+    val r = Property.check(PropertyConfig.default, for {
+      x <- gen.log("x")
+    } yield Result.assert(x > 1000), Seed.fromLong(5489))
+    r.status match {
+      case Failed(_, logs) =>
+        Result.assert(logs.exists {
+          case Info(s) => s.startsWith("Shrinking stopped because a shrink threw java.lang.ArithmeticException")
+          case _ => false
+        }).log(logs.toString)
+      case s =>
+        Result.failure.log(s"Expected a failure but got $s")
+    }
+  }
+
+  /** A passed test shrinks to find the smallest example of each label. The
+    * first shrink of every value is 0, and the generator throws for 0.
+    */
+  def testThrowWhileShrinkingExample: Result = {
+    val gen = Gen.int(Range.constantFrom(0, 10, 100)).map(x => 1000 / x)
+    val r = Property.check(PropertyConfig.default, for {
+      _ <- gen.log("x").classify("any", _ => true)
+    } yield Result.success, Seed.fromLong(5489))
+    r.status ==== Status.ok
   }
 
   def testList: Result =
