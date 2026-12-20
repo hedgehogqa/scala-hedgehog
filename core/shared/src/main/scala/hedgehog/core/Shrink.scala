@@ -49,9 +49,10 @@ object Shrink extends XCompat {
     } else {
       val diff = x - destination
       val shrinks =
-        if (diff.isInfinite) {
+        if (diff.isInfinite && !x.isInfinite) {
           // `x - destination` overflows, for example for `towardsFloat(-Double.MaxValue, Double.MaxValue)`.
           // Try the destination first, then halve the difference without overflow.
+          // An infinite `x` does not overflow. It goes to the `else` branch and has no shrinks, as before.
           destination +: StreamOrLazyList
             .iterate(x / 2 - destination / 2)(_ / 2)
             .map(x - _)

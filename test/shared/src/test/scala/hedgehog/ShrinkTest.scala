@@ -10,6 +10,7 @@ object ShrinkTest extends Properties {
       example("test that shrinking only 'runs' the test once per shrink", testLazy)
     , example("towardsFloat tries the destination first when the difference overflows", testTowardsFloatOverflow)
     , example("towardsFloat shrinks down when the difference overflows", testTowardsFloatOverflowDown)
+    , example("towardsFloat does not shrink an infinite value", testTowardsFloatInfinite)
     , property("testTowardsFloat is always in range", testTowardsFloatShrinkingRange.property)
     , example("testTowardsFloat is always in range", testTowardsFloatShrinkingRange.test((Double.MinPositiveValue, 0.1)))
     , example("list", testList)
@@ -122,4 +123,14 @@ object ShrinkTest extends Properties {
         fs.map(f => Result.assert(-Double.MaxValue < f && f <= Double.MaxValue).log(s"out of range: $f"))
     )
   }
+
+  def testTowardsFloatInfinite: Result =
+    Result.all(
+      List(
+        Shrink.towardsFloat(0.0, Double.PositiveInfinity) ==== Nil
+      , Shrink.towardsFloat(0.0, Double.NegativeInfinity) ==== Nil
+      , Shrink.towardsFloat(Double.MaxValue, Double.PositiveInfinity) ==== Nil
+      , Shrink.towardsFloat(-Double.MaxValue, Double.NegativeInfinity) ==== Nil
+      )
+    )
 }
