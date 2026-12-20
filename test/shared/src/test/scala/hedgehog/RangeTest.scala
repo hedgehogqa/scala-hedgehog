@@ -13,7 +13,8 @@ object RangeTest extends Properties {
     , example("size", testSize)
     , property("size is always within the 1-100 range", testSizeWithinRange).withTests(1000)
     , example("golden of size 1 is size 1", testGoldenOfSizeOne)
-    , property("golden never makes a size larger", testGoldenNeverLarger)
+    , example("golden makes every size from 2 to 100 smaller and never less than 1", testGoldenAllSizes)
+    , example("golden scales a size by the golden ratio", testGoldenScales)
     )
 
   def testIntegral: Result = {
@@ -86,13 +87,31 @@ object RangeTest extends Properties {
   def testGoldenOfSizeOne: Result =
     Size(1).golden.value ==== 1
 
-  def testGoldenNeverLarger: Property =
-    for {
-      n <- Gen.int(Range.linear(1, 100)).forAll
-    } yield {
+  def testGoldenAllSizes: Result =
+    Result.all((1 to 100).toList.map { n =>
       val golden = Size(n).golden.value
-      Result.assert(golden <= n).log(s"Size($n).golden is $golden")
-    }
+      val expected =
+        if (n == 1)
+          Result.assert(golden == 1).log(s"expected Size(1).golden to be 1, but it was $golden")
+        else
+          Result.assert(golden < n).log(s"expected Size($n).golden to be < $n, but it was $golden")
+      Result.all(List(
+        Result.assert(golden >= 1).log(s"expected Size($n).golden to be >= 1, but it was $golden")
+      , expected
+      ))
+    })
+
+  def testGoldenScales: Result = {
+    def smallSizes(size: Size, count: Int): List[Int] =
+      List.iterate(size, count)(_.golden).map(_.value)
+
+    Result.all(List(
+      Size(100).golden.value ==== 61
+    , Size(50).golden.value ==== 30
+    , Size(2).golden.value ==== 1
+    , smallSizes(Size(100), 11) ==== List(100, 61, 37, 22, 13, 8, 4, 2, 1, 1, 1)
+    ))
+  }
 
   def testSizeWithinRange: Property = {
     for {
