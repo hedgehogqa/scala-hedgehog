@@ -18,6 +18,8 @@ object ShrinkTest extends Properties {
     , property("listLazy matches list", testListLazyMatchesList)
     , example("a generator that throws while shrinking gives a failure", testThrowWhileShrinking)
     , example("a generator that throws while shrinking an example does not throw", testThrowWhileShrinkingExample)
+    , example("a generator that throws after a few shrinks keeps the smallest failure and its logs", testThrowAfterShrinks)
+    , example("a generator that throws after a few shrinks of an example keeps the smallest example", testThrowAfterShrinksExample)
     )
 
   // https://github.com/hedgehogqa/scala-hedgehog/issues/66
@@ -91,6 +93,46 @@ object ShrinkTest extends Properties {
       _ <- gen.log("x").classify("any", _ => true)
     } yield Result.success, Seed.fromLong(5489))
     r.status ==== Status.ok
+  }
+
+  /** The generator always gives 80 and shrinks it toward 0: 80, 40, 20, 10, 5.
+    * The shrinks of 5 are 0, 3 and 4, and the generator throws for 3.
+    * No shrink before that is 3.
+    */
+  def genThrowAfterShrinks: Gen[Int] =
+    Gen.int(Range.constantFrom(0, 80, 80)).map { x =>
+      if (x == 3) throw new IllegalArgumentException("x is 3") else x
+    }
+
+  /** The value 0 passes and all other values fail, so the shrinking goes
+    * 80, 40, 20, 10, 5 (4 shrinks) and stops at 5 when the generator throws.
+    * The logs of the counterexample must stay in the failure.
+    */
+  def testThrowAfterShrinks: Result = {
+    val r = Property.check(PropertyConfig.default, for {
+      x <- genThrowAfterShrinks.log("x")
+      _ <- Property.info(s"info for $x")
+    } yield Result.assert(x == 0).log(s"result log for $x"), Seed.fromLong(5489))
+    r.status match {
+      case Failed(n, logs) =>
+        (n ==== ShrinkCount(4)) and
+          (logs.take(2) ==== List(ForAll(Name("x"), "5"), Info("info for 5"))) and
+          Result.assert(logs.contains(Info("result log for 5"))).log(logs.toString) and
+          (logs.lastOption ==== Some(Info("Shrinking stopped because a shrink threw java.lang.IllegalArgumentException: x is 3")))
+      case s =>
+        Result.failure.log(s"Expected a failure but got $s")
+    }
+  }
+
+  /** Only values from 5 cover the label, so the shrinking for the example goes
+    * 80, 40, 20, 10, 5 and stops at 5 when the generator throws.
+    */
+  def testThrowAfterShrinksExample: Result = {
+    val r = Property.check(PropertyConfig.default.copy(testLimit = SuccessCount(1)), for {
+      _ <- genThrowAfterShrinks.log("x").classify("from 5", _ >= 5)
+    } yield Result.success, Seed.fromLong(5489))
+    (r.status ==== Status.ok) and
+      (r.examples.examples.get(LabelName("from 5")) ==== Some(List(ForAll(Name("x"), "5"))))
   }
 
   def testList: Result =
