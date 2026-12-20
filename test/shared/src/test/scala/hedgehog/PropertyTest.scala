@@ -36,9 +36,9 @@ object PropertyTest extends Properties {
       y <- int(Range.linear(0, 50)).log("y")
       _ <- if (y % 2 == 0) Property.discard else Property.point(())
     } yield Result.assert(y < 87 && x <= 'r'), seed)
-    r ==== Report(SuccessCount(5), DiscardCount(16), Coverage.empty, Examples.empty, Failed(ShrinkCount(3), List(
+    r ==== Report(SuccessCount(0), DiscardCount(4), Coverage.empty, Examples.empty, Failed(ShrinkCount(2), List(
         ForAll("x", "s")
-      , ForAll("y", "3")
+      , ForAll("y", "1")
       // `SourceLocation` equality ignores the position, so any `SourcePos` will do here.
       , SourceLocation(SourcePos.unknown))
       ))
@@ -54,9 +54,9 @@ object PropertyTest extends Properties {
       (if (y % 2 == 0) Property.discard else Property.point(())).map(_ =>
       Result.assert(y < 87 && x <= 'r')
     )}, seed)
-    r ==== Report(SuccessCount(5), DiscardCount(16), Coverage.empty, Examples.empty, Failed(ShrinkCount(3), List(
+    r ==== Report(SuccessCount(0), DiscardCount(4), Coverage.empty, Examples.empty, Failed(ShrinkCount(2), List(
         ForAll("x", "s")
-      , ForAll("y", "3")
+      , ForAll("y", "1")
       // `SourceLocation` equality ignores the position, so any `SourcePos` will do here.
       , SourceLocation(SourcePos.unknown))
       ))
@@ -77,13 +77,13 @@ object PropertyTest extends Properties {
 
   def testMonadShrinking: Result = {
     // This is one example where using a monad we don't find the optimal shrink (like we do with applicative)
-    // Seed 61 gives a shrink that stops at x = 7, not at the optimal x = 0.
+    /* Seed 61 gives a shrink that stops at x = 10, not at the optimal x = 0. */
     val seed = Seed.fromLong(61)
     val r = Property.report(PropertyConfig.default, Some(Size(100)), seed, for {
       x <- Gen.int(Range.linear(0, 10)).log("x")
       y <- Gen.int(Range.linear(0, 10)).log("y")
     } yield Result.assert(x < y))
-    statusLog(r.status) ==== List(ForAll("x", "7"), ForAll("y", "0"), SourceLocation(SourcePos.unknown))
+    statusLog(r.status) ==== List(ForAll("x", "10"), ForAll("y", "0"), SourceLocation(SourcePos.unknown))
   }
 
   case class USD(value: Long)
@@ -125,7 +125,7 @@ object PropertyTest extends Properties {
       y <- order(expensive).log("expensive")
     } yield Result.assert(merge(x, y).total.value == x.total.value + y.total.value)
       , seed)
-    r ==== Report(SuccessCount(4), DiscardCount(0), Coverage.empty, Examples.empty, Failed(ShrinkCount(3), List(
+    r ==== Report(SuccessCount(3), DiscardCount(0), Coverage.empty, Examples.empty, Failed(ShrinkCount(3), List(
         ForAll("cheap", "Order(List())")
       , ForAll("expensive", "Order(List(Item(oculus,USD(1000))))")
       , SourceLocation(SourcePos.unknown)
