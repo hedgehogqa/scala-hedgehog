@@ -8,6 +8,8 @@ object ShrinkTest extends Properties {
   def tests: List[Test] =
     List(
       example("test that shrinking only 'runs' the test once per shrink", testLazy)
+    , example("towardsFloat tries the destination first when the difference overflows", testTowardsFloatOverflow)
+    , example("towardsFloat shrinks down when the difference overflows", testTowardsFloatOverflowDown)
     , property("testTowardsFloat is always in range", testTowardsFloatShrinkingRange.property)
     , example("testTowardsFloat is always in range", testTowardsFloatShrinkingRange.test((Double.MinPositiveValue, 0.1)))
     , example("list", testList)
@@ -102,4 +104,22 @@ object ShrinkTest extends Properties {
     for {
       xs <- Gen.int(Range.linear(0, 100)).list(Range.linear(0, 50)).forAll
     } yield Shrink.listLazy(xs).toList(Int.MaxValue) ==== Shrink.list(xs)
+
+  def testTowardsFloatOverflow: Result = {
+    val fs = Shrink.towardsFloat(-Double.MaxValue, Double.MaxValue)
+    Result.all(
+      (fs.headOption ==== Some(-Double.MaxValue)) ::
+        Result.assert(fs.length > 1).log(s"shrinks: $fs") ::
+        fs.map(f => Result.assert(-Double.MaxValue <= f && f < Double.MaxValue).log(s"out of range: $f"))
+    )
+  }
+
+  def testTowardsFloatOverflowDown: Result = {
+    val fs = Shrink.towardsFloat(Double.MaxValue, -Double.MaxValue)
+    Result.all(
+      (fs.headOption ==== Some(Double.MaxValue)) ::
+        Result.assert(fs.length > 1).log(s"shrinks: $fs") ::
+        fs.map(f => Result.assert(-Double.MaxValue < f && f <= Double.MaxValue).log(s"out of range: $f"))
+    )
+  }
 }
