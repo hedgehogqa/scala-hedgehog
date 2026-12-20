@@ -10,6 +10,10 @@ object MersenneTwister64Test extends Properties {
       property("generators with equal states have equal hashCodes", testEqualStatesHashEqually).withTests(500)
     , example("issue #308: differently-seeded generators do not share a hashCode", testDistinctSeedsHashDistinctly)
     , example("advancing a generator changes its hashCode", testAdvancedGeneratorHashesDistinctly)
+    , example("issue #337: fromSeed(5489) gives the MT19937-64 reference outputs", testFromSeed5489MatchesReference)
+    , example("issue #337: fromSeed(42) gives the MT19937-64 reference outputs", testFromSeed42MatchesReference)
+    , example("issue #337: standard(5489) gives the MT19937-64 reference outputs", testStandardMatchesReference)
+    , example("issue #337: fromArray gives the MT19937-64 init_by_array64 reference outputs", testFromArrayMatchesReference)
     )
 
   def testEqualStatesHashEqually: Property =
@@ -63,6 +67,62 @@ object MersenneTwister64Test extends Properties {
       g1.hashCode,
       g2.hashCode
     )(_ != _)
+  }
+
+  /* The expected values come from the MT19937-64 C reference (mt19937-64.c by
+   * Takuji Nishimura and Makoto Matsumoto), printed as signed 64-bit integers.
+   * Each map is "1-based output position -> output".
+   */
+  private val Seed5489Reference: Map[Int, Long] = Map(
+      1 -> -3932459287431434586L
+    , 2 -> 4620546740167642908L
+    , 3 -> -5337173792191653896L
+    // the first output after the second block regeneration
+    , 313 -> 6776537281339823025L
+    // 9981545732273789042 as an unsigned 64-bit integer
+    , 10000 -> -8465198341435762574L
+    )
+
+  private val Seed42Reference: Map[Int, Long] = Map(
+      1 -> -4516583221451431210L
+    , 2 -> -6658695496206056792L
+    , 1000 -> 3828873268105487008L
+    )
+
+  /* init_by_array64({0x12345, 0x23456, 0x34567, 0x45678}). The first output is
+   * the first value in mt19937-64.out.txt from the reference.
+   */
+  private val ArrayReference: Map[Int, Long] = Map(
+      1 -> 7266447313870364031L
+    , 2 -> 4946485549665804864L
+    , 1000 -> 994412663058993407L
+    )
+
+  def testFromSeed5489MatchesReference: Result =
+    outputsAt(MersenneTwister64.fromSeed(5489L), Seed5489Reference.keySet) ==== Seed5489Reference
+
+  def testFromSeed42MatchesReference: Result =
+    outputsAt(MersenneTwister64.fromSeed(42L), Seed42Reference.keySet) ==== Seed42Reference
+
+  def testStandardMatchesReference: Result =
+    outputsAt(MersenneTwister64.standard(5489L), Seed5489Reference.keySet) ==== Seed5489Reference
+
+  def testFromArrayMatchesReference: Result =
+    outputsAt(
+      MersenneTwister64.fromArray(Array(0x12345L, 0x23456L, 0x34567L, 0x45678L)),
+      ArrayReference.keySet
+    ) ==== ArrayReference
+
+  /** Returns the outputs of `nextLong` at the given 1-based positions. */
+  private def outputsAt(g: MersenneTwister64, positions: Set[Int]): Map[Int, Long] = {
+    @annotation.tailrec
+    def loop(g: MersenneTwister64, position: Int, acc: Map[Int, Long]): Map[Int, Long] =
+      if (position > positions.max) acc
+      else {
+        val (next, x) = g.nextLong
+        loop(next, position + 1, if (positions.contains(position)) acc + (position -> x) else acc)
+      }
+    loop(g, 1, Map.empty)
   }
 
   @annotation.tailrec
