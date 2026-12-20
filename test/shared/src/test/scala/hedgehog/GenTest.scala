@@ -35,8 +35,8 @@ object GenTest extends Properties {
 
   def testFrequency: Result = {
     val g = Gen.frequency1((1, Gen.constant("a")), (1, Gen.constant("b")))
-    val r1 = g.run(Size(1), Seed.fromLong(3)).value._2
-    val r2 = g.run(Size(1), Seed.fromLong(1)).value._2
+    val r1 = g.run(Size(1), Seed.fromLong(1)).value._2
+    val r2 = g.run(Size(1), Seed.fromLong(3)).value._2
 
     r1 ==== Some("a") and r2 ==== Some("b")
   }
@@ -88,8 +88,8 @@ object GenTest extends Properties {
     val r = TTree.fromTree(100, 100, forTupled(
       Gen.int(Range.linear(0, 1))
     , Gen.int(Range.linear(0, 1))
-    // Seed 1 starts the tree at (1, 1), so that both values shrink.
-    ).run(Size(100), Seed.fromLong(1)).map(_._2.orNull))
+    /* Seed 3 starts the tree at (1, 1), so that both values shrink. */
+    ).run(Size(100), Seed.fromLong(3)).map(_._2.orNull))
     r ==== TTree((1, 1), List(
         TTree((0, 1), List(TTree((0, 0), List())))
       , TTree((1, 0), List(TTree((0, 0), List())))
@@ -100,8 +100,8 @@ object GenTest extends Properties {
     val r = TTree.fromTree(100, 100, (for {
       x <- Gen.int(Range.linear(0, 1))
       y <- Gen.int(Range.linear(0, 1))
-    // Seed 1 starts the tree at (1, 1), so that both values shrink.
-    } yield (x, y)).run(Size(100), Seed.fromLong(1)).map(_._2.orNull))
+    /* Seed 3 starts the tree at (1, 1), so that both values shrink. */
+    } yield (x, y)).run(Size(100), Seed.fromLong(3)).map(_._2.orNull))
     r ==== TTree((1, 1), List(
         TTree((0, 1), List(TTree((0, 0), List())))
       , TTree((1, 0), List())
