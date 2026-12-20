@@ -34,10 +34,10 @@ object Shrink extends XCompat {
    * Shrink a floating-point number by edging towards a destination.
    *
    * {{{
-   * scala> towards(0.0, 100)
+   * scala> towardsFloat(0.0, 100)
    * List(0.0, 50.0, 75.0, 87.5, 93.75, 96.875, 98.4375...)
    *
-   * scala> towards(1.0, 0.5)
+   * scala> towardsFloat(1.0, 0.5)
    * List(1.0, 0.75, 0.625, 0.5625, 0.53125, 0.515625, 0.5078125...)
    * }}}
    *
@@ -48,9 +48,19 @@ object Shrink extends XCompat {
       Nil
     } else {
       val diff = x - destination
-      StreamOrLazyList
-        .iterate(diff)(_ / 2)
-        .map(x - _)
+      val shrinks =
+        if (diff.isInfinite) {
+          // `x - destination` overflows, for example for `towardsFloat(-Double.MaxValue, Double.MaxValue)`.
+          // Try the destination first, then halve the difference without overflow.
+          destination +: StreamOrLazyList
+            .iterate(x / 2 - destination / 2)(_ / 2)
+            .map(x - _)
+        } else {
+          StreamOrLazyList
+            .iterate(diff)(_ / 2)
+            .map(x - _)
+        }
+      shrinks
         .takeWhile(y => y != x && !y.isNaN && !y.isInfinite)
         // In _extremely_ rare cases it's possible to generate a value outside of our range if the diff is very very small
         .filter(y => if (destination < x) destination <= y && y <= x else x <= y && y <= destination)
