@@ -157,8 +157,13 @@ object MersenneTwister64 {
 
   private final val BYTES = N * 8 + 4
 
+  /* MATRIX_A of MT19937-64. The scalaprops original has 0xB5026F5AA96619EL,
+   * which misses the last hex digit `9` (issue #337).
+   */
+  private final val MatrixA = 0xB5026F5AA96619E9L
+
   @inline private def mag01(x: Long) =
-    if ((x & 1) == 0) 0L else 0xB5026F5AA96619EL
+    if ((x & 1) == 0) 0L else MatrixA
 
   def standard(seed: Long): MersenneTwister64 =
     new MersenneTwister64(seedFromLong(N, seed))
@@ -215,7 +220,9 @@ object MersenneTwister64 {
 
     while (k != 0) {
       val x = a(i - 1)
-      a(i) = a(i) ^ ((x ^ (x >>> 62)) * 3935559000370003845L) + seed(j) + j
+      // The C reference applies `^` before `+`. Without the parentheses, Scala
+      // applies `+` first (issue #337).
+      a(i) = (a(i) ^ ((x ^ (x >>> 62)) * 3935559000370003845L)) + seed(j) + j
       i += 1
       j += 1
 
@@ -233,7 +240,8 @@ object MersenneTwister64 {
     k = length - 1
     while (k != 0) {
       val x = a(i - 1)
-      a(i) = a(i) ^ ((x ^ (x >>> 62)) * 2862933555777941757L) - i
+      // The C reference applies `^` before `-` (issue #337).
+      a(i) = (a(i) ^ ((x ^ (x >>> 62)) * 2862933555777941757L)) - i
       i += 1
 
       if (i >= length) {

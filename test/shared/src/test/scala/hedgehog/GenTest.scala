@@ -88,7 +88,8 @@ object GenTest extends Properties {
     val r = TTree.fromTree(100, 100, forTupled(
       Gen.int(Range.linear(0, 1))
     , Gen.int(Range.linear(0, 1))
-    ).run(Size(100), Seed.fromLong(0)).map(_._2.orNull))
+    // Seed 1 starts the tree at (1, 1), so that both values shrink.
+    ).run(Size(100), Seed.fromLong(1)).map(_._2.orNull))
     r ==== TTree((1, 1), List(
         TTree((0, 1), List(TTree((0, 0), List())))
       , TTree((1, 0), List(TTree((0, 0), List())))
@@ -99,7 +100,8 @@ object GenTest extends Properties {
     val r = TTree.fromTree(100, 100, (for {
       x <- Gen.int(Range.linear(0, 1))
       y <- Gen.int(Range.linear(0, 1))
-    } yield (x, y)).run(Size(100), Seed.fromLong(0)).map(_._2.orNull))
+    // Seed 1 starts the tree at (1, 1), so that both values shrink.
+    } yield (x, y)).run(Size(100), Seed.fromLong(1)).map(_._2.orNull))
     r ==== TTree((1, 1), List(
         TTree((0, 1), List(TTree((0, 0), List())))
       , TTree((1, 0), List())
