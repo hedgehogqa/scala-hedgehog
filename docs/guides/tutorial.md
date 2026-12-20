@@ -774,6 +774,8 @@ Using seed from environment variable HEDGEHOG_SEED: 58973622580784
 + hedgehog.PropertyTest$.applicative shrink: OK, passed 100 tests
 ```
 
+A seed reproduces the same test data only with the same Hedgehog version and the same test code. A new Hedgehog version can change the random number generator. For example, the fix for [issue #337](https://github.com/hedgehogqa/scala-hedgehog/issues/337) made the generator standard MT19937-64, so each seed gives different data than in the versions before that fix. To reproduce a failure, use the Hedgehog version that reported the seed.
+
 
 ### Classifications
 
