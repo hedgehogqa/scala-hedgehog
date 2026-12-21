@@ -139,6 +139,10 @@ case class GenT[A](run: (Size, Seed) => Tree[(Seed, Option[A])]) {
    * Each retry increases the size by 2, up to [[hedgehog.Size.max]]. When the
    * size reaches [[hedgehog.Size.max]], the retries stay at
    * [[hedgehog.Size.max]]. They do not wrap back to a small size.
+   *
+   * So a predicate that passes only for values near the range origin can
+   * discard often. To avoid the discards, generate from a narrower range
+   * instead of filtering.
    */
   def filter(p: A => Boolean): GenT[A] =
     Gen.filter(this)(p)

@@ -288,6 +288,10 @@ trait MonadGenOps[M[_]] {
    * Each retry increases the size by 2, up to [[Size.max]]. When the size
    * reaches [[Size.max]], the retries stay at [[Size.max]]. They do not wrap
    * back to a small size.
+   *
+   * So a predicate that passes only for values near the range origin can
+   * discard often. To avoid the discards, generate from a narrower range
+   * instead of filtering.
    */
   def filter[A](gen: M[A])(p: A => Boolean)(implicit F: Monad[M], G: MonadGen[M]): M[A] = {
     def try_(k: Int): M[A] =
