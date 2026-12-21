@@ -284,13 +284,17 @@ trait MonadGenOps[M[_]] {
    *
    * We keep some state to avoid looping forever.
    * If we trigger these limits then the whole generator is discarded.
+   *
+   * Each retry increases the size by 2, up to [[Size.max]]. When the size
+   * reaches [[Size.max]], the retries stay at [[Size.max]]. They do not wrap
+   * back to a small size.
    */
   def filter[A](gen: M[A])(p: A => Boolean)(implicit F: Monad[M], G: MonadGen[M]): M[A] = {
     def try_(k: Int): M[A] =
       if (k > 100)
         discard
       else
-        F.bind(G.scale(gen, s => Size(2 * k + s.value)))(x =>
+        F.bind(G.scale(gen, s => Size(math.min(Size.max, s.value + 2 * k))))(x =>
           if (p(x))
             F.point(x)
           else
