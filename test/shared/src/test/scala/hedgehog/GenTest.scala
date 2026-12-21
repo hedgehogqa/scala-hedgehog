@@ -1,6 +1,7 @@
 package hedgehog
 
 import hedgehog.core._
+import hedgehog.predef.LazyList
 import hedgehog.runner._
 
 import scala.annotation.tailrec
@@ -23,7 +24,12 @@ object GenTest extends Properties {
     , property("filter shrinks to the smallest counterexample", testFilterShrinksToSmallestCounterexample)
     , property("filter on StateT gives the root value of the first try that passes", testStateTFilterRootIsFirstPassingTry)
     , property("filter on StateT starts each try from the start state", testStateTFilterStartsEachTryFromStartState)
+    , example("filter on StateT starts a retry from the start state after a failed try", testStateTFilterRetryStartsFromStartState)
+    , example("filter on StateT shrinks pass the predicate and keep the state of the passing try", testStateTFilterShrinksPassAndKeepState)
+    , example("filter on StateT does not run the generator again while it shrinks", testStateTFilterDoesNotRunGenWhileShrinking)
     , example("filter discards when the generator discards", testFilterDiscardsWhenGenDiscards)
+    , example("filter discards when a retry discards, with the seed of that retry", testFilterDiscardsWhenRetryDiscards)
+    , example("filter gives the seed after 101 failed tries and no shrinks", testFilterAllTriesFailSeedAndNoShrinks)
     , example("filter does not read the shrinks while it generates", testFilterDoesNotReadShrinksWhileGenerating)
     , example("filter removes a discarded shrink with its shrinks", testFilterRemovesDiscardedShrinks)
     , example("filter with a predicate that always passes removes only the discarded shrinks", testFilterAlwaysPassingRemovesOnlyDiscards)
@@ -287,20 +293,34 @@ object GenTest extends Properties {
         Tree.ChildFilter.remove
     }
 
+  /** `tree` without the nodes below `depth`. */
+  def takeDepth[A](depth: Int, tree: TTree[A]): TTree[A] =
+    if (depth <= 0)
+      TTree(tree.value, List())
+    else
+      TTree(tree.value, tree.children.map(takeDepth(depth - 1, _)))
+
   /**
    * The shrink tree of `filter` is the tree of the first try that passes,
-   * filtered with `shrinkFilter` (issue #80). Before the fix, the tree also
-   * had shrinks of the tries that failed, and new values from retries during
-   * shrinking.
+   * filtered with the one-level rule (issue #80). Before the fix, the tree
+   * also had shrinks of the tries that failed, and new values from retries
+   * during shrinking.
+   *
+   * The expected tree comes from `TreeTest.filterChildrenReference`, the
+   * strict definition of the rule, not from `Tree.filterChildren`. A node of
+   * the filtered tree at depth `d` comes from a node of the unfiltered tree at
+   * depth `2 * d` or less, so the reference gets 4 levels and the test
+   * compares 2 levels. A value from 0 to 1000 has at most 10 shrinks
+   * (`Shrink.towards`), so the width 100 keeps all of them.
    */
   def testFilterShrinksComeFromFirstPassingTry: Property =
     for {
       seed <- genSeed.forAll
       start <- genStartSize.forAll
     } yield {
-      val expected = Tree.filterChildren(firstPassingTree(genFilterBase, isEven, start, seed))(shrinkFilter(isEven))
-      TTree.fromTree(3, 10, genFilterBase.filter(isEven).run(Size(start), seed)) ====
-        TTree.fromTree(3, 10, expected)
+      val unfiltered = TTree.fromTree(4, 100, firstPassingTree(genFilterBase, isEven, start, seed))
+      val expected = takeDepth(2, TreeTest.filterChildrenReference(unfiltered)(shrinkFilter(isEven)))
+      TTree.fromTree(2, 100, genFilterBase.filter(isEven).run(Size(start), seed)) ==== expected
     }
 
   /** Each shrink of `filter` has a value, and the value passes the predicate. */
@@ -404,6 +424,92 @@ object GenTest extends Properties {
       }
     }
 
+  /** The seed after one step, as a generator that reads one random `Long` leaves it. */
+  def nextSeed(seed: Seed): Seed =
+    seed.chooseLong(0L, 0L)._1
+
+  /**
+   * A generator that records the size of each run, gives `value(size)` with
+   * no shrinks, and advances the seed by one step.
+   */
+  def genFixed(sizes: scala.collection.mutable.ListBuffer[Int])(value: Int => Option[Int]): Gen[Int] =
+    GenT[Int] { (size, seed) =>
+      sizes += size.value
+      Tree.TreeApplicative.point((nextSeed(seed), value(size.value)))
+    }
+
+  /**
+   * The first try gives 1, which fails, so a retry must run. The generator
+   * adds 1 to the state, so the result state is the start state plus 1.
+   * Before the fix for issue #80, the retry started from the state that the
+   * failed try left, so the result state was the start state plus 2.
+   */
+  def testStateTFilterRetryStartsFromStartState: Result = {
+    val sizes = scala.collection.mutable.ListBuffer.empty[Int]
+    val st = hedgehog.predef.stateT[Gen]
+    val genCountTries: IntStateGen[Int] =
+      for {
+        _ <- st.modify[Int](_ + 1)
+        a <- st.lift[Int, Int](genFixed(sizes)(size => Some(if (size == 10) 1 else 2)))
+      } yield a
+    val gen: IntStateGen[Int] =
+      MonadGen[hedgehog.predef.StateT[Gen, Int, *]].filter(genCountTries)(isEven)
+    val (_, value) = gen.run(5).run(Size(10), Seed.fromLong(0L)).value
+    Result.all(List(
+      value ==== Some((6, 2))
+    , sizes.toList ==== List(10, 12)
+    ))
+  }
+
+  /**
+   * A `StateT` generator that adds 1 to the state, then runs `gen`, filtered
+   * to even values, from the state 5.
+   */
+  def runStateTFilter(gen: Gen[Int], seed: Long): Tree[(Seed, Option[(Int, Int)])] = {
+    val st = hedgehog.predef.stateT[Gen]
+    val genCountTries: IntStateGen[Int] =
+      for {
+        _ <- st.modify[Int](_ + 1)
+        a <- st.lift[Int, Int](gen)
+      } yield a
+    MonadGen[hedgehog.predef.StateT[Gen, Int, *]].filter(genCountTries)(isEven)
+      .run(5)
+      .run(Size(Size.max), Seed.fromLong(seed))
+  }
+
+  /**
+   * Each shrink of `filter` on `StateT` has a value that passes the predicate,
+   * with the state of the try that passed: the start state 5 plus 1.
+   */
+  def testStateTFilterShrinksPassAndKeepState: Result = {
+    val results = (1L to 20L).toList.map { seed =>
+      val shrinks = shrinkValues(TTree.fromTree(4, 20, runStateTFilter(genFilterBase, seed)))
+      (shrinks.length, Result.all(shrinks.map { case (_, value) =>
+        Result.assert(value.exists { case (state, a) => state == 6 && isEven(a) })
+          .log(s"seed: $seed, shrink: $value")
+      }))
+    }
+    Result.all(
+      Result.assert(results.map { case (count, _) => count }.sum > 0).log("no seed has shrinks") ::
+        results.map { case (_, result) => result }
+    )
+  }
+
+  /** `filter` on `StateT` runs the generator only for its tries. */
+  def testStateTFilterDoesNotRunGenWhileShrinking: Result =
+    Result.all((1L to 20L).toList.map { seed =>
+      val runs = scala.collection.mutable.ListBuffer.empty[Int]
+      val genRecordedRuns: Gen[Int] =
+        Gen.sized { size =>
+          runs += size.value
+          genFilterBase.resize(size)
+        }
+      val tree = runStateTFilter(genRecordedRuns, seed)
+      val runsForTries = runs.length
+      val _ = TTree.fromTree(4, 20, tree)
+      (runs.length ==== runsForTries).log(s"seed: $seed")
+    })
+
   /**
    * When the generator discards, `filter` discards too, does not run the
    * predicate and does not try again.
@@ -421,6 +527,43 @@ object GenTest extends Properties {
       value ==== None
     , TTree.fromTree(1, 10, tree).children ==== List()
     , runs.toList ==== List(1)
+    ))
+  }
+
+  /**
+   * The first try gives 1, which fails. The retry discards, so `filter`
+   * discards with the seed that the retry left, has no shrinks, and does not
+   * try a third time.
+   */
+  def testFilterDiscardsWhenRetryDiscards: Result = {
+    val sizes = scala.collection.mutable.ListBuffer.empty[Int]
+    val gen = genFixed(sizes)(size => if (size == 10) Some(1) else None)
+    val seed = Seed.fromLong(0L)
+    val tree = gen.filter(isEven).run(Size(10), seed)
+    val (resultSeed, value) = tree.value
+    Result.all(List(
+      value ==== None
+    , TTree.fromTree(1, 10, tree).children ==== List()
+    , sizes.toList ==== List(10, 12)
+    , resultSeed ==== nextSeed(nextSeed(seed))
+    ))
+  }
+
+  /**
+   * When all 101 tries fail, `filter` discards with the seed that the last
+   * try left, and has no shrinks.
+   */
+  def testFilterAllTriesFailSeedAndNoShrinks: Result = {
+    val sizes = scala.collection.mutable.ListBuffer.empty[Int]
+    val gen = genFixed(sizes)(_ => Some(1))
+    val seed = Seed.fromLong(0L)
+    val tree = gen.filter(isEven).run(Size(10), seed)
+    val (resultSeed, value) = tree.value
+    Result.all(List(
+      value ==== None
+    , TTree.fromTree(1, 10, tree).children ==== List()
+    , sizes.length ==== 101
+    , resultSeed ==== (1 to 101).foldLeft(seed)((s, _) => nextSeed(s))
     ))
   }
 
@@ -444,28 +587,41 @@ object GenTest extends Properties {
     TTree.fromTree(1, 20, tree).children.map { case TTree((_, value), _) => value } ==== List(Some(0), Some(8), Some(9))
   }
 
-  /** `tree` with each discarded node removed with its subtree. */
-  def removeDiscards[A](tree: TTree[(Seed, Option[A])]): TTree[(Seed, Option[A])] =
-    TTree(tree.value, tree.children.flatMap { child =>
-      child.value match {
-        case (_, Some(_)) =>
-          List(removeDiscards(child))
-        case (_, None) =>
-          List()
-      }
-    })
+  /**
+   * `tree` with each discarded node removed with its subtree. It works on the
+   * whole lazy tree, so a caller can remove the discards first and then cut
+   * the tree to a width, the same order as `filter`.
+   */
+  def removeDiscards[A](tree: Tree[(Seed, Option[A])]): Tree[(Seed, Option[A])] =
+    Tree(tree.value, tree.children.map(removeDiscardsForest(_)))
+
+  def removeDiscardsForest[A](trees: LazyList[Tree[(Seed, Option[A])]]): LazyList[Tree[(Seed, Option[A])]] =
+    trees match {
+      case LazyList.Nil() =>
+        LazyList.nil
+      case LazyList.Cons(h, t) =>
+        val child = h()
+        child.value match {
+          case (_, Some(_)) =>
+            LazyList.cons(removeDiscards(child), removeDiscardsForest(t()))
+          case (_, None) =>
+            removeDiscardsForest(t())
+        }
+    }
 
   /**
    * `Gen.list` with a lower bound makes discarded shrinks with large subtrees.
    * With a predicate that always passes, `filter` must remove only those
-   * discards, and must not search below them.
+   * discards, and must not search below them. The expected tree removes the
+   * discards before `TTree.fromTree` cuts it to 30 children, so a run of
+   * discards before a valid shrink does not make the two trees differ.
    */
   def testFilterAlwaysPassingRemovesOnlyDiscards: Result =
     Result.all((1L to 10L).toList.map { seed =>
       val gen = Gen.list(Gen.int(Range.linear(0, 10)), Range.constant(9, 9))
       val unfiltered = gen.run(Size(Size.max), Seed.fromLong(seed))
       val filtered = gen.filter(_ => true).run(Size(Size.max), Seed.fromLong(seed))
-      (TTree.fromTree(3, 30, filtered) ==== removeDiscards(TTree.fromTree(3, 30, unfiltered)))
+      (TTree.fromTree(3, 30, filtered) ==== TTree.fromTree(3, 30, removeDiscards(unfiltered)))
         .log(s"seed: $seed")
     })
 
