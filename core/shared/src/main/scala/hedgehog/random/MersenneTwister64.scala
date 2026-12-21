@@ -190,7 +190,9 @@ object MersenneTwister64 {
   /**
    * Creates a generator with [[fromArray]]. The key is `bytes` read as big-endian
    * `Long`s. If the length of `bytes` is not a multiple of 8, the last `Long` gets
-   * zero bytes at the end. So every byte changes the key (issue #367).
+   * zero bytes at the end, so the trailing bytes are not dropped (issue #367).
+   * Because of this padding, trailing zero bytes in the last `Long` do not change
+   * the key. For example, `Array[Byte](1)` and `Array[Byte](1, 0)` give the same generator.
    *
    * It throws `IllegalArgumentException` if `bytes` is empty, because the key is then empty.
    */
