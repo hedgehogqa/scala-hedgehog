@@ -3,6 +3,8 @@ package hedgehog
 import hedgehog.core._
 import hedgehog.predef._
 
+import scala.annotation.nowarn
+
 trait GenTOps extends MonadGenOps[Gen] {
 
   /**********************************************************************/
@@ -292,20 +294,18 @@ trait MonadGenOps[M[_]] {
    * So a predicate that passes only for values near the range origin can
    * discard often. To avoid the discards, generate from a narrower range
    * instead of filtering.
+   *
+   * The generator does not run again while the value shrinks. Instead, the
+   * predicate runs on each shrink: a shrink that fails it is replaced by its
+   * own shrinks that satisfy it, and a discarded shrink is removed. So every
+   * shrink satisfies the predicate, and no shrink is a new random value.
    */
-  def filter[A](gen: M[A])(p: A => Boolean)(implicit F: Monad[M], G: MonadGen[M]): M[A] = {
-    def try_(k: Int): M[A] =
-      if (k > 100)
-        discard
-      else
-        F.bind(G.scale(gen, s => Size(math.min(Size.max, s.value + 2 * k))))(x =>
-          if (p(x))
-            F.point(x)
-          else
-            try_(k + 1)
-        )
-    try_(0)
-  }
+  @nowarn("msg=is never used")
+  def filter[A](gen: M[A])(p: A => Boolean)(implicit F: Monad[M], G: MonadGen[M]): M[A] =
+    /* `F` is not used, but it stays in the signature, so that code compiled
+     * against an older Hedgehog that calls `filter` still links.
+     */
+    G.filter(gen, p)
 
   /**
    * Discards the generator if the generated value does not satisfy the predicate.
