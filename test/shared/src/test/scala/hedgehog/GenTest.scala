@@ -12,6 +12,9 @@ object GenTest extends Properties {
     List(
       property("long generates correctly", testLong)
     , property("withFilter filters values", testWithFilter)
+    , property("filter retries increase the size by 2", testFilterRetrySizeIncreasesBy2)
+    , property("filter retries never use a size below the start size", testFilterRetrySizeNeverDecreases)
+    , property("filter retries reach the largest size", testFilterRetryReachesMaxSize)
     , example("frequency is random", testFrequency)
     , property("frequency handles large weights", testFrequencyLargeWeights).withTests(100000)
     , property("frequency fails if weight is non-positive", testFrequencyNonPositiveWeight)
@@ -117,6 +120,57 @@ object GenTest extends Properties {
       n <- genEvens.forAll
     } yield n % 2 ==== 0
   }
+
+  /** A generator that gives the size it runs with. */
+  def genSize: Gen[Int] =
+    Gen.sized(size => Gen.constant(size.value))
+
+  /**
+   * Each `filter` retry increases the size by 2 while the size stays at or
+   * below `Size.max`. So the first retry size that is `target` or more is
+   * `start + 2 * k`, with the smallest `k` that reaches `target`. The fix for
+   * issue #338 does not change this.
+   */
+  def testFilterRetrySizeIncreasesBy2: Property =
+    for {
+      start <- Gen.int(Range.linear(1, Size.max)).forAll
+      /* The largest retry size `start + 2 * k` that is at or below `Size.max`. */
+      largest = start + 2 * ((Size.max - start) / 2)
+      target <- Gen.int(Range.linear(start, largest)).forAll
+      seed <- Gen.long(Range.linear(Long.MinValue, Long.MaxValue)).forAll
+    } yield {
+      val expected = start + 2 * ((target - start + 1) / 2)
+      val actual = genSize.filter(_ >= target).run(Size(start), Seed.fromLong(seed)).value._2
+      actual ==== Some(expected)
+    }
+
+  /**
+   * Each `filter` retry uses a size that is not smaller than the start size.
+   * Before the fix for issue #338, the size wrapped at `Size.max`, so the
+   * retries from size 99 used sizes 1, 3, 5 and so on.
+   */
+  def testFilterRetrySizeNeverDecreases: Property =
+    for {
+      start <- Gen.int(Range.linear(1, Size.max)).forAll
+      seed <- Gen.long(Range.linear(Long.MinValue, Long.MaxValue)).forAll
+    } yield {
+      /* Only a retry with a size below `start` can pass, so the filter must discard. */
+      val actual = genSize.filter(_ < start).run(Size(start), Seed.fromLong(seed)).value._2
+      actual ==== None
+    }
+
+  /**
+   * The `filter` retries grow the size up to `Size.max` and stay there, so a
+   * predicate that needs the largest size passes for each start size.
+   */
+  def testFilterRetryReachesMaxSize: Property =
+    for {
+      start <- Gen.int(Range.linear(1, Size.max)).forAll
+      seed <- Gen.long(Range.linear(Long.MinValue, Long.MaxValue)).forAll
+    } yield {
+      val actual = genSize.filter(_ == Size.max).run(Size(start), Seed.fromLong(seed)).value._2
+      actual ==== Some(Size.max)
+    }
 
   def testWithFilterIsLazy: Result = {
     val _ = Gen.constant("Better watch out...").withFilter { _ =>

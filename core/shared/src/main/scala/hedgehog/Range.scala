@@ -13,6 +13,13 @@ sealed abstract case class Size private (value: Int) {
   def percentage: Double =
     value.toDouble / Size.max
 
+  /**
+   * Add the given size to this size.
+   *
+   * The result wraps at [[Size.max]] like [[Size.apply]]. For example,
+   * `Size(99).incBy(Size(2))` is `Size(1)`. The property runner uses this
+   * wrap to start again from small sizes after it reaches [[Size.max]].
+   */
   def incBy(v: Size): Size =
     Size(value + v.value)
 
