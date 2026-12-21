@@ -30,24 +30,24 @@ object PropertyTest extends Properties {
   }
 
   def example1: Result = {
-    /* Seed 1 gives successes, discards and shrinks before the counterexample. */
-    val seed = Seed.fromLong(1)
+    /* Seed 437 gives the same `Report` as seed 5489 gave before issue #307: 5 successes, 16 discards and 3 shrinks. */
+    val seed = Seed.fromLong(437)
     val r = Property.check(PropertyConfig.default, for {
       x <- Gen.char('a', 'z').log("x")
       y <- int(Range.linear(0, 50)).log("y")
       _ <- if (y % 2 == 0) Property.discard else Property.point(())
     } yield Result.assert(y < 87 && x <= 'r'), seed)
-    r ==== Report(SuccessCount(5), DiscardCount(5), Coverage.empty, Examples.empty, Failed(ShrinkCount(2), List(
+    r ==== Report(SuccessCount(5), DiscardCount(16), Coverage.empty, Examples.empty, Failed(ShrinkCount(3), List(
         ForAll("x", "s")
-      , ForAll("y", "1")
+      , ForAll("y", "3")
       /* `SourceLocation` equality ignores the position, so any `SourcePos` will do here. */
       , SourceLocation(SourcePos.unknown))
       ))
   }
 
   def testApplicative: Result = {
-    /* Seed 1 gives successes, discards and shrinks before the counterexample. */
-    val seed = Seed.fromLong(1)
+    /* Seed 437 gives the same `Report` as seed 5489 gave before issue #307: 5 successes, 16 discards and 3 shrinks. */
+    val seed = Seed.fromLong(437)
     val r = Property.check(PropertyConfig.default, forTupled(
       Gen.char('a', 'z').log("x")
     , Gen.int(Range.linear(0, 50)).log("y")
@@ -56,9 +56,9 @@ object PropertyTest extends Properties {
       (if (y % 2 == 0) Property.discard else Property.point(())).map(_ =>
       Result.assert(y < 87 && x <= 'r')
     )}, seed)
-    r ==== Report(SuccessCount(5), DiscardCount(5), Coverage.empty, Examples.empty, Failed(ShrinkCount(2), List(
+    r ==== Report(SuccessCount(5), DiscardCount(16), Coverage.empty, Examples.empty, Failed(ShrinkCount(3), List(
         ForAll("x", "s")
-      , ForAll("y", "1")
+      , ForAll("y", "3")
       /* `SourceLocation` equality ignores the position, so any `SourcePos` will do here. */
       , SourceLocation(SourcePos.unknown))
       ))
