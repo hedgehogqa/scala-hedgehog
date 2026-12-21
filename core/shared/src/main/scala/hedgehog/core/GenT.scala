@@ -143,6 +143,11 @@ case class GenT[A](run: (Size, Seed) => Tree[(Seed, Option[A])]) {
    * So a predicate that passes only for values near the range origin can
    * discard often. To avoid the discards, generate from a narrower range
    * instead of filtering.
+   *
+   * The generator does not run again while the value shrinks. Instead, the
+   * predicate runs on each shrink: a shrink that fails it is replaced by its
+   * own shrinks that satisfy it, and a discarded shrink is removed. So every
+   * shrink satisfies the predicate, and no shrink is a new random value.
    */
   def filter(p: A => Boolean): GenT[A] =
     Gen.filter(this)(p)

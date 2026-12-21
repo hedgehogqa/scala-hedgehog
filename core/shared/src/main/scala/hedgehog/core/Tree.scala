@@ -103,6 +103,96 @@ object Tree extends TreeImplicits2 {
         LazyList.Cons(() => zipAll(ts.updated(i, h())), () => zipAllReplace(ts, i, t()))
     }
 
+  /**
+   * What [[filterChildren]] does with a child of a tree.
+   */
+  private[hedgehog] sealed trait ChildFilter
+
+  private[hedgehog] object ChildFilter {
+
+    /** Keep the child, and filter its children with the same filter. */
+    case object Keep extends ChildFilter
+
+    /**
+     * Replace the child with its own children that are kept. Its other
+     * children are removed with their subtrees.
+     */
+    case object Replace extends ChildFilter
+
+    /** Remove the child with its subtree. */
+    case object Remove extends ChildFilter
+
+    def keep: ChildFilter =
+      Keep
+
+    def replace: ChildFilter =
+      Replace
+
+    def remove: ChildFilter =
+      Remove
+  }
+
+  /**
+   * Filters the descendants of `tree` with `f`. The root stays, so the caller
+   * must check the root.
+   *
+   * `filter` uses it for the shrinks of a value that passes the predicate: a
+   * shrink that passes is kept, a shrink that fails is replaced by its own
+   * shrinks that pass, and a discarded shrink is removed. A shrink is never
+   * replaced by shrinks that are more than one level below it. Haskell
+   * Hedgehog searches all levels, but the integer shrink trees of Scala
+   * Hedgehog overlap, so a search of all levels can take exponential time.
+   *
+   * The children stay lazy: `f` runs on a child only when the shrinker reads
+   * the children of its parent.
+   */
+  private[hedgehog] def filterChildren[A](tree: Tree[A])(f: A => ChildFilter): Tree[A] =
+    Tree(tree.value, tree.children.map(filterForest(_, Option.empty, f)))
+
+  /**
+   * Filters `trees`, then the forest in `after`, if there is one.
+   *
+   * `after` is set while the loop is in the children of a replaced tree. It
+   * holds the siblings after that tree. In the children of a replaced tree,
+   * only the trees that are kept stay. The loop skips the trees that it
+   * replaces or removes without a stack frame for each of them, so many such
+   * trees in a row do not overflow the stack.
+   */
+  private def filterForest[A](
+      trees: LazyList[Tree[A]]
+    , after: Option[() => LazyList[Tree[A]]]
+    , f: A => ChildFilter
+    ): LazyList[Tree[A]] = {
+    @tailrec
+    def loop(current: LazyList[Tree[A]], rest: Option[() => LazyList[Tree[A]]]): LazyList[Tree[A]] =
+      current match {
+        case LazyList.Nil() =>
+          rest match {
+            case Some(siblings) =>
+              loop(siblings(), Option.empty)
+            case None =>
+              LazyList.nil
+          }
+        case LazyList.Cons(h, t) =>
+          val tree = h()
+          f(tree.value) match {
+            case ChildFilter.Keep =>
+              LazyList.Cons(() => filterChildren(tree)(f), () => filterForest(t(), rest, f))
+            case ChildFilter.Replace =>
+              rest match {
+                case Some(_) =>
+                  /* `tree` is a child of a replaced tree, so it is not replaced again. */
+                  loop(t(), rest)
+                case None =>
+                  loop(tree.children.value, Some(t))
+              }
+            case ChildFilter.Remove =>
+              loop(t(), rest)
+          }
+      }
+    loop(trees, after)
+  }
+
   def unfoldTree[A, B](f: B => A, g: B => List[B], x: B): Tree[A] =
     Tree(f(x), Identity(unfoldForest(f, g, x)))
 
