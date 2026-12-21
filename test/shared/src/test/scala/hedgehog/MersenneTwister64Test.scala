@@ -3,6 +3,8 @@ package hedgehog
 import hedgehog.random.MersenneTwister64
 import hedgehog.runner._
 
+import scala.util.{Failure, Try, Success}
+
 object MersenneTwister64Test extends Properties {
 
   def tests: List[Test] =
@@ -14,6 +16,13 @@ object MersenneTwister64Test extends Properties {
     , example("issue #337: fromSeed(42) gives the MT19937-64 reference outputs", testFromSeed42MatchesReference)
     , example("issue #337: standard(5489) gives the MT19937-64 reference outputs", testStandardMatchesReference)
     , example("issue #337: fromArray gives the MT19937-64 init_by_array64 reference outputs", testFromArrayMatchesReference)
+    , property("fromBytes with a length that is a multiple of 8 is fromArray of the big-endian Longs", testFromBytesMultipleOf8)
+    , property("issue #367: fromBytes uses every byte and pads the last Long with zero bytes at the end", testFromBytesUsesEveryByte)
+    , example("issue #367: fromBytes with fewer than 8 bytes returns a generator", testFromBytesFewerThan8Bytes)
+    , example("issue #367: the last byte changes the generator of fromBytes", testFromBytesLastByteMatters)
+    , example("issue #367: fromBytes does not sign-extend a negative trailing byte", testFromBytesNegativeTrailingByte)
+    , example("issue #367: fromArray with an empty key throws IllegalArgumentException", testFromArrayEmptyKey)
+    , example("issue #367: fromBytes with no bytes throws IllegalArgumentException", testFromBytesEmpty)
     )
 
   def testEqualStatesHashEqually: Property =
@@ -112,6 +121,74 @@ object MersenneTwister64Test extends Properties {
       MersenneTwister64.fromArray(Array(0x12345L, 0x23456L, 0x34567L, 0x45678L)),
       ArrayReference.keySet
     ) ==== ArrayReference
+
+  private val genByte: Gen[Byte] =
+    Gen.byte(Range.constant(Byte.MinValue, Byte.MaxValue))
+
+  def testFromBytesMultipleOf8: Property =
+    for {
+      longCount <- Gen.int(Range.linear(1, 40)).log("longCount")
+      bytes <- genByte.list(Range.singleton(longCount * 8)).log("bytes")
+    } yield
+      Result.assert(
+        MersenneTwister64.fromBytes(bytes.toArray) === MersenneTwister64.fromArray(bigEndianLongs(bytes))
+      )
+
+  def testFromBytesUsesEveryByte: Property =
+    for {
+      bytes <- genByte.list(Range.linear(1, 100)).log("bytes")
+        .cover(30, "length % 8 != 0", _.length % 8 != 0)
+        .cover(10, "length < 8", _.length < 8)
+    } yield
+      Result.assert(
+        MersenneTwister64.fromBytes(bytes.toArray) === MersenneTwister64.fromArray(bigEndianLongs(bytes))
+      )
+
+  def testFromBytesFewerThan8Bytes: Result =
+    Result.assert(
+      MersenneTwister64.fromBytes(Array[Byte](1, 2, 3)) === MersenneTwister64.fromArray(Array(0x0102030000000000L))
+    )
+
+  def testFromBytesLastByteMatters: Result = {
+    val bytes = Array.fill[Byte](8)(1)
+    Result.diffNamed(
+      "fromBytes(bytes) and fromBytes(bytes :+ 2) should give different generators",
+      MersenneTwister64.fromBytes(bytes),
+      MersenneTwister64.fromBytes(bytes :+ 2.toByte)
+    )((a, b) => !(a === b))
+  }
+
+  def testFromBytesNegativeTrailingByte: Result =
+    Result.assert(
+      MersenneTwister64.fromBytes(Array[Byte](0x01, 0xFF.toByte)) ===
+        MersenneTwister64.fromArray(Array(0x01FF000000000000L))
+    )
+
+  def testFromArrayEmptyKey: Result =
+    throwsIllegalArgument("requirement failed: MersenneTwister64.fromArray needs a non-empty key")(
+      MersenneTwister64.fromArray(Array.empty[Long])
+    )
+
+  def testFromBytesEmpty: Result =
+    throwsIllegalArgument("requirement failed: MersenneTwister64.fromBytes needs at least 1 byte")(
+      MersenneTwister64.fromBytes(Array.empty[Byte])
+    )
+
+  /** Packs `bytes` into big-endian `Long`s. It pads the last group with zero bytes at the end. */
+  private def bigEndianLongs(bytes: List[Byte]): Array[Long] =
+    bytes
+      .grouped(8)
+      .map(_.padTo(8, 0.toByte).foldLeft(0L)((acc, b) => (acc << 8) | (b & 0xFFL)))
+      .toArray
+
+  /** Succeeds only when `f` throws `IllegalArgumentException` with `message`. */
+  private def throwsIllegalArgument(message: String)(f: => Any): Result =
+    Try(f) match {
+      case Failure(e: IllegalArgumentException) =>
+        e.getMessage ==== message
+      case other @ (Success(_) | Failure(_)) =>
+        Result.failure.log(s"Expected IllegalArgumentException($message) but got $other")
+    }
 
   /** Returns the outputs of `nextLong` at the given 1-based positions. */
   private def outputsAt(g: MersenneTwister64, positions: Set[Int]): Map[Int, Long] = {
