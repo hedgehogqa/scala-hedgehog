@@ -171,16 +171,33 @@ object MersenneTwister64 {
   def fromSeed(seed: Long): MersenneTwister64 =
     fromSeedArray(seedFromLong(N, seed), N + 1)
 
-  def fromArray(arr: Array[Long]): MersenneTwister64 =
+  /**
+   * Creates a generator with `init_by_array64` of MT19937-64 and the key `arr`.
+   *
+   * It throws `IllegalArgumentException` if `arr` is empty. The MT19937-64 reference
+   * `init_by_array64` does not define an empty key (issue #367).
+   */
+  def fromArray(arr: Array[Long]): MersenneTwister64 = {
+    require(arr.nonEmpty, "MersenneTwister64.fromArray needs a non-empty key")
     fromSeedArray(seedFromArray(N, arr), N + 1)
+  }
 
   def fromSeedArray(mt: Array[Long], mti: Int): MersenneTwister64 = {
     assert(mt.length == N)
     new MersenneTwister64(mt, mti)
   }
 
-  def fromBytes(bytes: Array[Byte]): MersenneTwister64 =
-    fromArray(longsFromBytes(bytes, bytes.length / 8))
+  /**
+   * Creates a generator with [[fromArray]]. The key is `bytes` read as big-endian
+   * `Long`s. If the length of `bytes` is not a multiple of 8, the last `Long` gets
+   * zero bytes at the end. So every byte changes the key (issue #367).
+   *
+   * It throws `IllegalArgumentException` if `bytes` is empty, because the key is then empty.
+   */
+  def fromBytes(bytes: Array[Byte]): MersenneTwister64 = {
+    require(bytes.nonEmpty, "MersenneTwister64.fromBytes needs at least 1 byte")
+    fromArray(longsFromBytes(bytes))
+  }
 
   def seedFromInt(length: Int, seed: Int): Array[Int] = {
     val a = new Array[Int](length)
@@ -257,27 +274,21 @@ object MersenneTwister64 {
   }
 
 
-  private[this] def longFromByteBuffer(bb: ByteBuffer): Long =
-    if (bb.remaining >= 8) {
-      bb.getLong()
+  /**
+   * Reads `bytes` as big-endian `Long`s. If the length of `bytes` is not a multiple
+   * of 8, the last `Long` gets zero bytes at the end, as in `setSeedBytes`.
+   */
+  private def longsFromBytes(bytes: Array[Byte]): Array[Long] = {
+    val bb = ByteBuffer.wrap(bytes)
+    val fullLongs = Array.fill(bytes.length / 8)(bb.getLong())
+    if (bb.hasRemaining) {
+      /* The bytes after the last full Long. The rest of the array stays zero. */
+      val lastBytes = new Array[Byte](8)
+      bb.get(lastBytes, 0, bb.remaining)
+      fullLongs :+ ByteBuffer.wrap(lastBytes).getLong()
     } else {
-      var n = 0L
-      while (bb.remaining > 0) n = (n << 8) | bb.get
-      n
+      fullLongs
     }
-
-  private def longsFromBytes(bytes: Array[Byte], n: Int): Array[Long] =
-    longsFromByteBuffer(ByteBuffer.wrap(bytes), n)
-
-  private[this] def longsFromByteBuffer(bb: ByteBuffer, n: Int): Array[Long] = {
-    val out = new Array[Long](n)
-    var i = 0
-    while (i < n && bb.remaining >= 8) {
-      out(i) = bb.getLong()
-      i += 1
-    }
-    if (i < n && bb.remaining > 0) out(i) = longFromByteBuffer(bb)
-    out
   }
 
 }
