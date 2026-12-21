@@ -7,8 +7,8 @@ case class Seed(seed: MersenneTwister64) {
   /**
    * Returns a value in `[min(from, to), max(from, to)]`. Each value has the same probability.
    *
-   * The number of values in the range (`bound`) can be up to 2^64, so it is kept as an unsigned `Long`,
-   * which cannot overflow. A random `Long` below `2^64 % bound` is rejected, because these values would make
+   * The number of values in the range (`bound`) can be up to `2^64`, so it is kept as an unsigned `Long`,
+   * which cannot overflow. A random `Long`, treated as unsigned, below `2^64 % bound` is rejected, because these values would make
    * the lowest values of the range more likely than the others. The rejection probability is less than 1/2,
    * and it is close to 0 for small ranges, so almost every call uses one random `Long`.
    */

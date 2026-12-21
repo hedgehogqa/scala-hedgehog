@@ -30,22 +30,24 @@ object PropertyTest extends Properties {
   }
 
   def example1: Result = {
-    val seed = Seed.fromLong(5489)
+    /* Seed 1 gives successes, discards and shrinks before the counterexample. */
+    val seed = Seed.fromLong(1)
     val r = Property.check(PropertyConfig.default, for {
       x <- Gen.char('a', 'z').log("x")
       y <- int(Range.linear(0, 50)).log("y")
       _ <- if (y % 2 == 0) Property.discard else Property.point(())
     } yield Result.assert(y < 87 && x <= 'r'), seed)
-    r ==== Report(SuccessCount(0), DiscardCount(4), Coverage.empty, Examples.empty, Failed(ShrinkCount(2), List(
+    r ==== Report(SuccessCount(5), DiscardCount(5), Coverage.empty, Examples.empty, Failed(ShrinkCount(2), List(
         ForAll("x", "s")
       , ForAll("y", "1")
-      // `SourceLocation` equality ignores the position, so any `SourcePos` will do here.
+      /* `SourceLocation` equality ignores the position, so any `SourcePos` will do here. */
       , SourceLocation(SourcePos.unknown))
       ))
   }
 
   def testApplicative: Result = {
-    val seed = Seed.fromLong(5489)
+    /* Seed 1 gives successes, discards and shrinks before the counterexample. */
+    val seed = Seed.fromLong(1)
     val r = Property.check(PropertyConfig.default, forTupled(
       Gen.char('a', 'z').log("x")
     , Gen.int(Range.linear(0, 50)).log("y")
@@ -54,10 +56,10 @@ object PropertyTest extends Properties {
       (if (y % 2 == 0) Property.discard else Property.point(())).map(_ =>
       Result.assert(y < 87 && x <= 'r')
     )}, seed)
-    r ==== Report(SuccessCount(0), DiscardCount(4), Coverage.empty, Examples.empty, Failed(ShrinkCount(2), List(
+    r ==== Report(SuccessCount(5), DiscardCount(5), Coverage.empty, Examples.empty, Failed(ShrinkCount(2), List(
         ForAll("x", "s")
       , ForAll("y", "1")
-      // `SourceLocation` equality ignores the position, so any `SourcePos` will do here.
+      /* `SourceLocation` equality ignores the position, so any `SourcePos` will do here. */
       , SourceLocation(SourcePos.unknown))
       ))
   }
@@ -76,7 +78,7 @@ object PropertyTest extends Properties {
   }
 
   def testMonadShrinking: Result = {
-    // This is one example where using a monad we don't find the optimal shrink (like we do with applicative)
+    /* This is one example where using a monad we don't find the optimal shrink (like we do with applicative) */
     /* Seed 61 gives a shrink that stops at x = 10, not at the optimal x = 0. */
     val seed = Seed.fromLong(61)
     val r = Property.report(PropertyConfig.default, Some(Size(100)), seed, for {
