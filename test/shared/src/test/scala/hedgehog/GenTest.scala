@@ -25,6 +25,7 @@ object GenTest extends Properties {
     , property("filter on StateT gives the root value of the first try that passes", testStateTFilterRootIsFirstPassingTry)
     , property("filter on StateT starts each try from the start state", testStateTFilterStartsEachTryFromStartState)
     , example("filter on StateT starts a retry from the start state after a failed try", testStateTFilterRetryStartsFromStartState)
+    , example("filter on StateT does not let a retry see the state of a failed try", testStateTFilterRetryDoesNotSeeFailedState)
     , example("filter on StateT shrinks pass the predicate and each has its own state", testStateTFilterShrinksPassWithTheirState)
     , example("filter on StateT does not run the generator again while it shrinks", testStateTFilterDoesNotRunGenWhileShrinking)
     , example("filter discards when the generator discards", testFilterDiscardsWhenGenDiscards)
@@ -467,6 +468,37 @@ object GenTest extends Properties {
   }
 
   /**
+   * The generator adds 1 to the state and gives the new state, and the
+   * predicate needs 2. Each try starts from the state 0, so each of the 101
+   * tries gives 1, and `filter` discards. This changes the root value for the
+   * same seed. Before the fix for issue #80, the second try started from the
+   * state 1 that the first try left, so it gave 2 and `filter` accepted it.
+   */
+  def testStateTFilterRetryDoesNotSeeFailedState: Result = {
+    val st = hedgehog.predef.stateT[Gen]
+    val genNextState: IntStateGen[Int] =
+      for {
+        _ <- st.modify[Int](_ + 1)
+        s <- st.get[Int]
+      } yield s
+    val checked = scala.collection.mutable.ListBuffer.empty[Int]
+    val gen: IntStateGen[Int] =
+      MonadGen[hedgehog.predef.StateT[Gen, Int, *]].filter(genNextState) { a =>
+        checked += a
+        a == 2
+      }
+    val (_, value) = gen.run(0).run(Size(10), Seed.fromLong(0L)).value
+    Result.all(List(
+      value ==== None
+    , checked.toList ==== List.fill(101)(1)
+    ))
+  }
+
+  /** `tree` with `f` applied to each value. */
+  def mapTTree[A, B](tree: TTree[A])(f: A => B): TTree[B] =
+    TTree(f(tree.value), tree.children.map(mapTTree(_)(f)))
+
+  /**
    * A `StateT` generator that runs `gen` and then adds the value to the state,
    * filtered to even values, from the state 5. So the state of each node is 5
    * plus the value of that node.
@@ -484,26 +516,25 @@ object GenTest extends Properties {
   }
 
   /**
-   * The shrinks of `filter` on `StateT` are the shrinks of `filter` on `Gen`,
-   * each with its own state: the start state 5 plus the value of the shrink.
-   * So each shrink passes the predicate, and a shrink does not get the state
-   * of the root or of another shrink.
+   * The shrink tree of `filter` on `StateT` has the same shape and values as
+   * the shrink tree of `filter` on `Gen`, and each node has its own state:
+   * the start state 5 plus the value of the node. So each shrink passes the
+   * predicate, and a shrink does not get the state of the root or of another
+   * shrink.
    */
   def testStateTFilterShrinksPassWithTheirState: Result = {
     val results = (1L to 20L).toList.map { seed =>
-      val actual = shrinkValues(TTree.fromTree(4, 20, runStateTFilter(genFilterBase, seed))).map {
+      val actual = mapTTree(TTree.fromTree(4, 20, runStateTFilter(genFilterBase, seed))) {
         case (_, value) => value
       }
-      val expected = shrinkValues(TTree.fromTree(4, 20, genFilterBase.filter(isEven).run(Size(Size.max), Seed.fromLong(seed)))).map {
+      val expected = mapTTree(TTree.fromTree(4, 20, genFilterBase.filter(isEven).run(Size(Size.max), Seed.fromLong(seed)))) {
         case (_, value) => value.map(a => (5 + a, a))
       }
-      val firstDifference = actual.zip(expected).zipWithIndex.collectFirst {
-        case ((a, e), i) if a != e => s"shrink $i: actual $a, expected $e"
-      }
-      (actual.length, Result.all(List(
-        (actual.length ==== expected.length).log(s"seed: $seed")
-      , Result.assert(firstDifference.isEmpty).log(s"seed: $seed, ${firstDifference.getOrElse("")}")
-      , Result.assert(actual.forall(_.exists { case (_, a) => isEven(a) })).log(s"seed: $seed, a shrink is not even")
+      val difference = firstTreeDifference[Option[(Int, Int)]](actual, expected, _.toString)
+      val shrinks = shrinkValues(actual)
+      (shrinks.length, Result.all(List(
+        Result.assert(difference.isEmpty).log(s"seed: $seed, ${difference.getOrElse("")}")
+      , Result.assert(shrinks.forall(_.exists { case (_, a) => isEven(a) })).log(s"seed: $seed, a shrink is not even")
       )))
     }
     Result.all(
@@ -529,18 +560,20 @@ object GenTest extends Properties {
 
   /**
    * When the generator discards, `filter` discards too, does not run the
-   * predicate and does not try again. The discarded tree has a child, and
-   * `filter` does not keep it.
+   * predicate and does not try again. It gives the seed that the try left.
+   * The discarded tree has a child, and `filter` does not keep it.
    */
   def testFilterDiscardsWhenGenDiscards: Result = {
     val runs = scala.collection.mutable.ListBuffer.empty[Int]
     val genRecordedDiscard = genFixed(runs)(_ => None)
-    val tree = genRecordedDiscard.filter(_ => sys.error("the predicate ran")).run(Size(1), Seed.fromLong(0L))
-    val (_, value) = tree.value
+    val seed = Seed.fromLong(0L)
+    val tree = genRecordedDiscard.filter(_ => sys.error("the predicate ran")).run(Size(1), seed)
+    val (resultSeed, value) = tree.value
     Result.all(List(
       value ==== None
     , TTree.fromTree(1, 10, tree).children ==== List()
     , runs.toList ==== List(1)
+    , resultSeed ==== nextSeed(seed)
     ))
   }
 
@@ -635,12 +668,21 @@ object GenTest extends Properties {
    * The path and the values of the first node where `actual` and `expected`
    * differ, or the first node where they have different numbers of children.
    * A path is the list of child positions from the root. It shows only
-   * `show` of each value, so a failure report stays small.
+   * `show` of each value, so a failure report stays small. When the two values
+   * differ but `show` gives the same text, the message says so, because then
+   * they differ in a part that `show` does not print, such as the seed.
    */
   def firstTreeDifference[A](actual: TTree[A], expected: TTree[A], show: A => String): Option[String] = {
     def go(path: List[Int], a: TTree[A], e: TTree[A]): Option[String] =
-      if (a.value != e.value)
-        Some(s"path ${path.reverse.mkString("[", ", ", "]")}: actual ${show(a.value)}, expected ${show(e.value)}")
+      if (a.value != e.value) {
+        val (shownActual, shownExpected) = (show(a.value), show(e.value))
+        val hidden =
+          if (shownActual == shownExpected)
+            " (the values differ only in a part that is not shown, such as the seed)"
+          else
+            ""
+        Some(s"path ${path.reverse.mkString("[", ", ", "]")}: actual $shownActual, expected $shownExpected$hidden")
+      }
       else if (a.children.length != e.children.length)
         Some(
           s"path ${path.reverse.mkString("[", ", ", "]")}: actual ${a.children.length} children, expected ${e.children.length} children"
