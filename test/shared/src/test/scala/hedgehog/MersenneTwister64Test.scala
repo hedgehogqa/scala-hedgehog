@@ -21,6 +21,12 @@ object MersenneTwister64Test extends Properties {
     , example("issue #367: fromBytes with fewer than 8 bytes returns a generator", testFromBytesFewerThan8Bytes)
     , example("issue #367: the last byte changes the generator of fromBytes", testFromBytesLastByteMatters)
     , example("issue #367: fromBytes does not sign-extend a negative trailing byte", testFromBytesNegativeTrailingByte)
+    , example("issue #367: fromBytes with 1 negative byte gives the key 0xFF00000000000000", testFromBytes1NegativeByte)
+    , example("issue #367: fromBytes with 7 bytes pads the key with 1 zero byte at the end", testFromBytes7Bytes)
+    , example("issue #367: fromBytes with 8 bytes gives 1 Long with no padding", testFromBytes8Bytes)
+    , example("issue #367: fromBytes with 9 bytes gives 2 Longs and keeps a negative 9th byte", testFromBytes9Bytes)
+    , example("issue #367: trailing zero bytes in the last Long do not change fromBytes", testFromBytesTrailingZeroInLastLong)
+    , example("issue #367: a zero byte after a full Long changes fromBytes", testFromBytesTrailingZeroAfterFullLong)
     , example("issue #367: fromArray with an empty key throws IllegalArgumentException", testFromArrayEmptyKey)
     , example("issue #367: fromBytes with no bytes throws IllegalArgumentException", testFromBytesEmpty)
     )
@@ -164,6 +170,37 @@ object MersenneTwister64Test extends Properties {
         MersenneTwister64.fromArray(Array(0x01FF000000000000L))
     )
 
+  def testFromBytes1NegativeByte: Result =
+    fromBytesHasKey(Array[Byte](0xFF.toByte), Array(0xFF00000000000000L))
+
+  def testFromBytes7Bytes: Result =
+    fromBytesHasKey(Array[Byte](1, 2, 3, 4, 5, 6, 7), Array(0x0102030405060700L))
+
+  def testFromBytes8Bytes: Result =
+    fromBytesHasKey(Array[Byte](1, 2, 3, 4, 5, 6, 7, 8), Array(0x0102030405060708L))
+
+  def testFromBytes9Bytes: Result =
+    fromBytesHasKey(
+      Array.fill[Byte](8)(1) :+ 0xFF.toByte,
+      Array(0x0101010101010101L, 0xFF00000000000000L)
+    )
+
+  def testFromBytesTrailingZeroInLastLong: Result =
+    Result.diffNamed(
+      "fromBytes(Array(1)) and fromBytes(Array(1, 0)) should give the same generator",
+      MersenneTwister64.fromBytes(Array[Byte](1)),
+      MersenneTwister64.fromBytes(Array[Byte](1, 0))
+    )(_ === _)
+
+  def testFromBytesTrailingZeroAfterFullLong: Result = {
+    val bytes = Array.fill[Byte](8)(1)
+    Result.diffNamed(
+      "fromBytes(bytes) and fromBytes(bytes :+ 0) should give different generators",
+      MersenneTwister64.fromBytes(bytes),
+      MersenneTwister64.fromBytes(bytes :+ 0.toByte)
+    )((a, b) => !(a === b))
+  }
+
   def testFromArrayEmptyKey: Result =
     throwsIllegalArgument("requirement failed: MersenneTwister64.fromArray needs a non-empty key")(
       MersenneTwister64.fromArray(Array.empty[Long])
@@ -180,6 +217,12 @@ object MersenneTwister64Test extends Properties {
       .grouped(8)
       .map(_.padTo(8, 0.toByte).foldLeft(0L)((acc, b) => (acc << 8) | (b & 0xFFL)))
       .toArray
+
+  /** Succeeds only when `fromBytes(bytes)` is `fromArray(key)`. */
+  private def fromBytesHasKey(bytes: Array[Byte], key: Array[Long]): Result =
+    Result
+      .assert(MersenneTwister64.fromBytes(bytes) === MersenneTwister64.fromArray(key))
+      .log(s"bytes: ${bytes.mkString("[", ", ", "]")}, expected key: ${key.map(k => java.lang.Long.toHexString(k)).mkString("[", ", ", "]")}")
 
   /** Succeeds only when `f` throws `IllegalArgumentException` with `message`. */
   private def throwsIllegalArgument(message: String)(f: => Any): Result =
