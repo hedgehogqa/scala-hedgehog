@@ -19,6 +19,7 @@ object TreeTest extends Properties {
     , example("filterChildren keeps the root when the root does not pass", testFilterChildrenKeepsRoot)
     , example("filterChildren does not read the children before they are needed", testFilterChildrenIsLazy)
     , example("filterChildren does not read below a removed child or the children of a replaced child", testFilterChildrenDoesNotReadRemoved)
+    , example("filterChildren does not read the next siblings or the children of a kept child", testFilterChildrenKeepIsLazy)
     , property("filterChildren matches a strict reference", testFilterChildrenMatchesReference)
     , example("filterChildren is stack safe for many replaced and removed children", testFilterChildrenStackSafe)
     )
@@ -159,9 +160,26 @@ object TreeTest extends Properties {
     TTree.fromTree(100, 100, Tree.filterChildren(tree)(evenFilter)) ==== TTree(0, List(TTree(2, List())))
   }
 
+  /**
+   * The shrinker reads the first shrink before it reads the next ones, and
+   * reads the shrinks of a shrink only when that shrink fails too. So reading
+   * the first kept child must not read its next siblings or its children.
+   */
+  def testFilterChildrenKeepIsLazy: Result = {
+    val tree = Tree(0, predef.Identity[LazyList[Tree[Int]]](
+      LazyList.Cons(() => unreadable(2), () => throw new IllegalStateException("the next siblings of 2 were read"))
+    ))
+    Tree.filterChildren(tree)(evenFilter).children.value match {
+      case LazyList.Cons(h, _) =>
+        h().value ==== 2
+      case LazyList.Nil() =>
+        Result.failure.log("no children")
+    }
+  }
+
   /** The strict definition of `filterChildren`. */
-  def filterChildrenReference(tree: TTree[Int])(f: Int => Tree.ChildFilter): TTree[Int] = {
-    def kept(t: TTree[Int]): List[TTree[Int]] =
+  def filterChildrenReference[A](tree: TTree[A])(f: A => Tree.ChildFilter): TTree[A] = {
+    def kept(t: TTree[A]): List[TTree[A]] =
       f(t.value) match {
         case Tree.ChildFilter.Keep =>
           List(filterChildrenReference(t)(f))
