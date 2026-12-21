@@ -183,9 +183,9 @@ object GenTest extends Properties {
 
   /**
    * When no value passes, `filter` tries 101 times (`k` from 0 to 100) and
-   * then discards. Try `k` uses the size `start + 2 * k`, and the size stays
-   * at `Size.max` after it reaches `Size.max`. The test records each size that
-   * the generator runs with, for each start size.
+   * then discards. Try `k` uses the size `math.min(Size.max, start + 2 * k)`,
+   * so the size stays at `Size.max` after it reaches `Size.max`. The test
+   * records each size that the generator runs with, for each start size.
    */
   def testFilterAllTriesSizes: Result =
     Result.all(allStartSizes.map { start =>
