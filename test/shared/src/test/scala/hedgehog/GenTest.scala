@@ -358,9 +358,8 @@ object GenTest extends Properties {
   /**
    * The smallest even number that is 100 or more is 100. Each odd shrink is
    * replaced by its even shrinks, so the shrinking can go from 102 through 101
-   * to 100. Before the fix for
-   * issue #80, the shrinks could be new random values, and the shrinking
-   * often stopped at a larger even number.
+   * to 100. Before the fix for issue #80, the shrinks could be new random
+   * values, and the shrinking often stopped at a larger even number.
    */
   def testFilterShrinksToSmallestCounterexample: Property =
     for {

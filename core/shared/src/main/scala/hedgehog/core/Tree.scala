@@ -153,9 +153,11 @@ object Tree extends TreeImplicits2 {
    * element shrink fails, the removals below it must not come before the other
    * element shrinks, or the shrinking stops at a list with large elements.
    *
-   * The children stay lazy: `f` runs on a child only when the shrinker reads
-   * it. To read the first child of a replaced child, the shrinker must read
-   * all the children of the parent. Reading them once runs `f` once on each.
+   * The children stay lazy: `f` runs on the children of a tree, and on the
+   * children of its replaced children, only when the shrinker reads the
+   * filtered children of that tree. It runs on the children of the replaced
+   * children only after it ran on all the children of the tree. Reading the
+   * filtered children once runs `f` at most once on each of them.
    */
   private[hedgehog] def filterChildren[A](tree: Tree[A])(f: A => ChildFilter): Tree[A] =
     Tree(tree.value, tree.children.map(filterForest(_, List.empty, f)))
