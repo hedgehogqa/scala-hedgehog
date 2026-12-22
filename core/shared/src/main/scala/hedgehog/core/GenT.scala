@@ -146,8 +146,14 @@ case class GenT[A](run: (Size, Seed) => Tree[(Seed, Option[A])]) {
    *
    * The generator does not run again while the value shrinks. Instead, the
    * predicate runs on each shrink: a shrink that fails it is replaced by its
-   * own shrinks that satisfy it, and a discarded shrink is removed. So every
-   * shrink satisfies the predicate, and no shrink is a new random value.
+   * own direct shrinks that satisfy it, and a discarded shrink is removed. So
+   * every shrink satisfies the predicate, and no shrink is a new random value.
+   *
+   * The search goes only one level below a shrink that fails the predicate.
+   * So when few values satisfy the predicate, the shrinking can stop before it
+   * reaches the smallest counterexample. To avoid that, generate only values
+   * that satisfy the predicate. For example, use `map(_ * 7)` instead of
+   * `filter(_ % 7 == 0)`, with a range that is 7 times smaller.
    */
   def filter(p: A => Boolean): GenT[A] =
     Gen.filter(this)(p)
