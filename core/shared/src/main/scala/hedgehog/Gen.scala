@@ -302,12 +302,21 @@ trait MonadGenOps[M[_]] {
    * The shrinks that satisfy the predicate come first. The shrinks that
    * replace the others come after them.
    *
+   * This is only about the shrinks of this generator. When `filter` is inside
+   * a `flatMap`, a shrink of the outer value runs it again, so the inner value
+   * can be a new random value. An `if` guard in a `for` is a `filter` too.
+   *
    * The search goes only one level below a shrink that fails the predicate.
    * So the shrinking can stop before it reaches the smallest counterexample.
    * This can occur when few values satisfy the predicate, and for lists. To
    * avoid it, generate only values that satisfy the predicate. For example,
    * use `map(_ * 7)` instead of `filter(_ % 7 == 0)`, with a range that is 7
    * times smaller.
+   *
+   * Filters in a row, also `if` guards in a row, can multiply the number of
+   * times that the predicates run while the value shrinks. To avoid that, join
+   * the conditions in one predicate. To limit the length of a list, use its
+   * [[hedgehog.Range]] instead of `filter`.
    */
   @nowarn("msg=is never used")
   def filter[A](gen: M[A])(p: A => Boolean)(implicit F: Monad[M], G: MonadGen[M]): M[A] =
