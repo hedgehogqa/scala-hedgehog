@@ -299,12 +299,15 @@ trait MonadGenOps[M[_]] {
    * predicate runs on each shrink: a shrink that fails it is replaced by its
    * own direct shrinks that satisfy it, and a discarded shrink is removed. So
    * every shrink satisfies the predicate, and no shrink is a new random value.
+   * The shrinks that satisfy the predicate come first. The shrinks that
+   * replace the others come after them.
    *
    * The search goes only one level below a shrink that fails the predicate.
-   * So when few values satisfy the predicate, the shrinking can stop before it
-   * reaches the smallest counterexample. To avoid that, generate only values
-   * that satisfy the predicate. For example, use `map(_ * 7)` instead of
-   * `filter(_ % 7 == 0)`, with a range that is 7 times smaller.
+   * So the shrinking can stop before it reaches the smallest counterexample.
+   * This can occur when few values satisfy the predicate, and for lists. To
+   * avoid it, generate only values that satisfy the predicate. For example,
+   * use `map(_ * 7)` instead of `filter(_ % 7 == 0)`, with a range that is 7
+   * times smaller.
    */
   @nowarn("msg=is never used")
   def filter[A](gen: M[A])(p: A => Boolean)(implicit F: Monad[M], G: MonadGen[M]): M[A] =

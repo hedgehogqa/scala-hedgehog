@@ -20,6 +20,8 @@ object TreeTest extends Properties {
     , example("filterChildren does not read the children before they are needed", testFilterChildrenIsLazy)
     , example("filterChildren does not read below a removed child or the children of a replaced child", testFilterChildrenDoesNotReadRemoved)
     , example("filterChildren does not read the next siblings or the children of a kept child", testFilterChildrenKeepIsLazy)
+    , example("filterChildren does not read a replaced child before the kept children, or its next siblings", testFilterChildrenReplaceIsLazy)
+    , example("filterChildren runs the filter once on each child", testFilterChildrenRunsFilterOnce)
     , property("filterChildren matches a strict reference", testFilterChildrenMatchesReference)
     , example("filterChildren is stack safe for many replaced and removed children", testFilterChildrenStackSafe)
     )
@@ -110,9 +112,12 @@ object TreeTest extends Properties {
     Tree(n, predef.Identity[LazyList[Tree[Int]]](throw new IllegalStateException(s"the children of $n were read")))
 
   /**
+   * The kept children 4 and 6 come first, then the children of the replaced
+   * children 3 and 5.
+   *
    * - 3 is replaced by its children that are kept: 2. 1 is removed.
    * - 2 keeps 0, and its child 5 is replaced by 4.
-   * - 5 is replaced by its children that are kept. 7 is not kept, so it is
+   * - 5 is replaced by its children that are kept: 12. 7 is not kept, so it is
    *   removed with 8.
    * - -2 is removed with its child 6.
    * - 6 is kept. Its child 9 is replaced by 8, and the child 1 of 8 is
@@ -122,14 +127,15 @@ object TreeTest extends Properties {
     val tree = TTree(10, List(
         TTree(3, List(TTree(1, List()), TTree(2, List(TTree(0, List()), TTree(5, List(TTree(4, List())))))))
       , TTree(4, List())
-      , TTree(5, List(TTree(7, List(TTree(8, List())))))
+      , TTree(5, List(TTree(7, List(TTree(8, List()))), TTree(12, List())))
       , TTree(-2, List(TTree(6, List())))
       , TTree(6, List(TTree(9, List(TTree(8, List(TTree(1, List())))))))
       ))
     TTree.fromTree(100, 100, Tree.filterChildren(tree.toTree)(evenFilter)) ==== TTree(10, List(
-        TTree(2, List(TTree(0, List()), TTree(4, List())))
-      , TTree(4, List())
+        TTree(4, List())
       , TTree(6, List(TTree(8, List())))
+      , TTree(2, List(TTree(0, List()), TTree(4, List())))
+      , TTree(12, List())
       ))
   }
 
@@ -177,7 +183,55 @@ object TreeTest extends Properties {
     }
   }
 
-  /** The strict definition of `filterChildren`. */
+  /**
+   * The children of a replaced child come after the kept children. So reading
+   * the kept child 2 must not read the children of the replaced child 1 before
+   * it, or the siblings after 2. Reading the first kept child of a replaced
+   * child must not read the next siblings of that child, or the children of
+   * the next replaced child.
+   */
+  def testFilterChildrenReplaceIsLazy: Result = {
+    def firstChild(children: LazyList[Tree[Int]]): Option[Int] =
+      Tree.filterChildren(Tree(0, predef.Identity(children)))(evenFilter).children.value match {
+        case LazyList.Cons(h, _) =>
+          Some(h().value)
+        case LazyList.Nil() =>
+          None
+      }
+    def thenUnreadable(child: Tree[Int]): LazyList[Tree[Int]] =
+      LazyList.Cons(() => child, () => throw new IllegalStateException(s"the next siblings of ${child.value} were read"))
+    Result.all(List(
+      firstChild(LazyList.Cons(() => unreadable(1), () => thenUnreadable(unreadable(2)))) ==== Some(2)
+    , firstChild(LazyList(Tree(1, predef.Identity(thenUnreadable(unreadable(2)))), unreadable(3))) ==== Some(2)
+    ))
+  }
+
+  /**
+   * The predicate of a user can be slow, so one pass over the children must
+   * not run the filter on a child again to find the replaced children.
+   */
+  def testFilterChildrenRunsFilterOnce: Result = {
+    val filtered = scala.collection.mutable.ListBuffer.empty[Int]
+    val tree = Tree(0, predef.Identity(LazyList(
+        Tree(1, predef.Identity(LazyList(leaf(2), leaf(3))))
+      , leaf(4)
+      , leaf(-1)
+      , Tree(5, predef.Identity(LazyList(leaf(6))))
+      )))
+    val children = Tree.filterChildren(tree) { n =>
+      filtered += n
+      evenFilter(n)
+    }.children.value.toList(10).map(_.value)
+    Result.all(List(
+      children ==== List(4, 2, 6)
+    , filtered.toList ==== List(1, 4, -1, 5, 2, 3, 6)
+    ))
+  }
+
+  /**
+   * The strict definition of `filterChildren`: the kept children, then the
+   * kept children of the replaced children.
+   */
   def filterChildrenReference[A](tree: TTree[A])(f: A => Tree.ChildFilter): TTree[A] = {
     def kept(t: TTree[A]): List[TTree[A]] =
       f(t.value) match {
@@ -186,16 +240,8 @@ object TreeTest extends Properties {
         case Tree.ChildFilter.Replace | Tree.ChildFilter.Remove =>
           List()
       }
-    TTree(tree.value, tree.children.flatMap { child =>
-      f(child.value) match {
-        case Tree.ChildFilter.Keep =>
-          List(filterChildrenReference(child)(f))
-        case Tree.ChildFilter.Replace =>
-          child.children.flatMap(kept)
-        case Tree.ChildFilter.Remove =>
-          List()
-      }
-    })
+    val replaced = tree.children.filter(child => f(child.value) == Tree.ChildFilter.Replace)
+    TTree(tree.value, tree.children.flatMap(kept) ++ replaced.flatMap(_.children.flatMap(kept)))
   }
 
   /** Like `genTTree`, but with negative values too, so that some children are removed. */
@@ -219,8 +265,9 @@ object TreeTest extends Properties {
   /**
    * The shrinks of a large list can have many children in a row that are
    * replaced or removed. `filterChildren` must skip them without a stack
-   * overflow. Each replaced child here has one child that is replaced too, so
-   * it gives nothing, and each removed child has a child that would be kept.
+   * overflow. Each replaced child here has one child that is not kept, so it
+   * gives nothing, and each removed child has a child that would be kept. The
+   * last replaced child has many children that are not kept before 6.
    */
   def testFilterChildrenStackSafe: Result = {
     val n = 100000
@@ -230,7 +277,9 @@ object TreeTest extends Properties {
       else
         Tree(-1, predef.Identity(LazyList(leaf(2))))
     }
-    val tree = Tree(0, predef.Identity(LazyList.fromList(skipped) ++ LazyList(leaf(4))))
-    TTree.fromTree(1, 10, Tree.filterChildren(tree)(evenFilter)) ==== TTree(0, List(TTree(4, List())))
+    val last = Tree(1, predef.Identity(LazyList.fromList(List.fill(n)(leaf(3))) ++ LazyList(leaf(6))))
+    val tree = Tree(0, predef.Identity(LazyList.fromList(skipped) ++ LazyList(leaf(4), last)))
+    TTree.fromTree(1, 10, Tree.filterChildren(tree)(evenFilter)) ====
+      TTree(0, List(TTree(4, List()), TTree(6, List())))
   }
 }
