@@ -164,7 +164,9 @@ case class GenT[A](run: (Size, Seed) => Tree[(Seed, Option[A])]) {
    *
    * Filters in a row, also `if` guards in a row, can multiply the number of
    * times that the predicates run while the value shrinks. To avoid that, join
-   * the conditions in one predicate. To limit the length of a list, use its
+   * the conditions in one predicate. But the shrinking can then stop at a
+   * larger counterexample, because filters in a row together search more
+   * levels than one filter. To limit the length of a list, use its
    * [[hedgehog.Range]] instead of `filter`.
    */
   def filter(p: A => Boolean): GenT[A] =
