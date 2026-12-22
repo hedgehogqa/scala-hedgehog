@@ -140,8 +140,10 @@ object Tree extends TreeImplicits2 {
    * shrink that passes is kept, a shrink that fails is replaced by its own
    * shrinks that pass, and a discarded shrink is removed. A shrink is never
    * replaced by shrinks that are more than one level below it. Haskell
-   * Hedgehog searches all levels, but the integer shrink trees of Scala
-   * Hedgehog overlap, so a search of all levels can take exponential time.
+   * Hedgehog searches all levels. Here, that can take exponential time,
+   * because the integer shrink trees overlap (issue #371). For lists, a search
+   * of all levels is too slow even when the integer shrink trees do not
+   * overlap.
    *
    * The children stay lazy: `f` runs on a child only when the shrinker reads
    * the children of its parent.
