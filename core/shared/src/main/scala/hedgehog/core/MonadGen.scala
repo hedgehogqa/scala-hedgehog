@@ -3,6 +3,8 @@ package hedgehog.core
 import hedgehog.Size
 import hedgehog.predef._
 
+import scala.annotation.tailrec
+
 trait MonadGenT[M[_]] {
 
   def lift[A](gen: GenT[A]): M[A]
@@ -10,6 +12,25 @@ trait MonadGenT[M[_]] {
   def scale[A](gen: M[A], f: Size => Size): M[A]
 
   def shrink[A](gen: M[A], f: A => List[A]): M[A]
+
+  /**
+   * Generates a value that satisfies a predicate, and keeps only the shrinks
+   * that satisfy it.
+   *
+   * When the generated value fails `p`, it runs `gen` again. Try `k` (from 0
+   * to 100) runs `gen` with the size that `filter` gets plus `2 * k`, up to
+   * [[hedgehog.Size.max]]. When all 101 tries fail, the whole generator is
+   * discarded.
+   *
+   * It does not run `gen` again for the shrinks of the generated value. (A
+   * shrink of an outer value in a `flatMap` runs the whole filter again.) It
+   * runs `p` on each shrink when the shrinker reads it: a shrink that fails
+   * `p` is replaced by its own direct shrinks that pass `p`, and a discarded
+   * shrink is removed. It does not search more than one level below a shrink
+   * that fails `p`. The shrinks that pass `p` come before the shrinks that
+   * replace the others.
+   */
+  def filter[A](gen: M[A], p: A => Boolean): M[A]
 }
 
 object MonadGenT {
@@ -25,6 +46,44 @@ object MonadGenT {
 
       def shrink[A](gen: GenT[A], f: A => List[A]): GenT[A] =
         gen.shrink(f)
+
+      def filter[A](gen: GenT[A], p: A => Boolean): GenT[A] =
+        GenT { (size, seed) =>
+          @tailrec
+          def try_(k: Int, trySeed: Seed): Tree[(Seed, Option[A])] =
+            if (k > 100)
+              Tree.TreeApplicative.point((trySeed, Option.empty[A]))
+            else {
+              val tree = gen.run(Size(math.min(Size.max, size.value + 2 * k)), trySeed)
+              tree.value match {
+                case (nextSeed, Some(a)) =>
+                  if (p(a))
+                    Tree.filterChildren(tree)(shrinkFilter(p))
+                  else
+                    try_(k + 1, nextSeed)
+                case (_, None) =>
+                  /* `gen` discarded, so `filter` discards too. */
+                  Tree.TreeApplicative.point(tree.value)
+              }
+            }
+          try_(0, seed)
+        }
+    }
+
+  /**
+   * The filter for the shrinks of a value that passes `p`: a shrink that
+   * passes `p` is kept, a shrink that fails `p` is replaced by its own shrinks
+   * that pass `p`, and a discarded shrink is removed with its shrinks.
+   */
+  private def shrinkFilter[A](p: A => Boolean)(node: (Seed, Option[A])): Tree.ChildFilter =
+    node match {
+      case (_, Some(a)) =>
+        if (p(a))
+          Tree.ChildFilter.keep
+        else
+          Tree.ChildFilter.replace
+      case (_, None) =>
+        Tree.ChildFilter.remove
     }
 
   implicit def StateTMonadGenT[M[_], S](implicit F: Functor[M], G: MonadGenT[M]): MonadGenT[StateT[M, S, *]] =
@@ -38,5 +97,9 @@ object MonadGenT {
 
       def shrink[A](gen: StateT[M, S, A], f: A => List[A]): StateT[M, S, A] =
         gen.hoist(s => G.shrink(s, x => f(x._2).map(x._1 -> _)))
+
+      /** Each try runs from the state that `filter` gets, not from the state that a failed try left. */
+      def filter[A](gen: StateT[M, S, A], p: A => Boolean): StateT[M, S, A] =
+        gen.hoist(m => G.filter[(S, A)](m, { case (_, a) => p(a) }))
     }
 }

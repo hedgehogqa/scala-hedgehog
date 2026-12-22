@@ -103,6 +103,130 @@ object Tree extends TreeImplicits2 {
         LazyList.Cons(() => zipAll(ts.updated(i, h())), () => zipAllReplace(ts, i, t()))
     }
 
+  /**
+   * What [[filterChildren]] does with a child of a tree.
+   */
+  private[hedgehog] sealed trait ChildFilter
+
+  private[hedgehog] object ChildFilter {
+
+    /** Keep the child, and filter its children with the same filter. */
+    case object Keep extends ChildFilter
+
+    /**
+     * Replace the child with its own children that are kept. They come after
+     * the kept siblings of the child. Its other children are removed with
+     * their subtrees.
+     */
+    case object Replace extends ChildFilter
+
+    /** Remove the child with its subtree. */
+    case object Remove extends ChildFilter
+
+    def keep: ChildFilter =
+      Keep
+
+    def replace: ChildFilter =
+      Replace
+
+    def remove: ChildFilter =
+      Remove
+  }
+
+  /**
+   * Filters the descendants of `tree` with `f`. The root stays, so the caller
+   * must check the root.
+   *
+   * `filter` uses it for the shrinks of a value that passes the predicate: a
+   * shrink that passes is kept, a shrink that fails is replaced by its own
+   * shrinks that pass, and a discarded shrink is removed. A shrink is never
+   * replaced by shrinks that are more than one level below it. Haskell
+   * Hedgehog searches all levels. Here, that can take exponential time,
+   * because the integer shrink trees overlap (issue #371). For lists, a search
+   * of all levels is too slow even when the integer shrink trees do not
+   * overlap.
+   *
+   * The kept children come first, in their order. After them come the kept
+   * children of the replaced children, in the order of the replaced children.
+   * The order matters for `Gen.list`: a shrink that removes elements has only
+   * more removals as shrinks, so its elements cannot shrink any more. When an
+   * element shrink fails, the removals below it must not come before the other
+   * element shrinks, or the shrinking stops at a list with large elements.
+   *
+   * The children stay lazy: `f` runs on the children of a tree, and on the
+   * children of its replaced children, only when the shrinker reads the
+   * filtered children of that tree. It runs on the children of the replaced
+   * children only after it ran on all the children of the tree. Reading the
+   * filtered children once runs `f` at most once on each of them.
+   */
+  private[hedgehog] def filterChildren[A](tree: Tree[A])(f: A => ChildFilter): Tree[A] =
+    Tree(tree.value, tree.children.map(filterForest(_, List.empty, f)))
+
+  /**
+   * Gives the kept trees of `trees`, then the kept children of the replaced
+   * trees.
+   *
+   * `replaced` has the replaced trees before `trees`, the last one first. The
+   * loop skips the trees that it replaces or removes without a stack frame for
+   * each of them, so many such trees in a row do not overflow the stack.
+   */
+  private def filterForest[A](
+      trees: LazyList[Tree[A]]
+    , replaced: List[Tree[A]]
+    , f: A => ChildFilter
+    ): LazyList[Tree[A]] = {
+    @tailrec
+    def loop(current: LazyList[Tree[A]], replacedTrees: List[Tree[A]]): LazyList[Tree[A]] =
+      current match {
+        case LazyList.Nil() =>
+          keptChildren(LazyList.nil, replacedTrees.reverse, f)
+        case LazyList.Cons(h, t) =>
+          val tree = h()
+          f(tree.value) match {
+            case ChildFilter.Keep =>
+              LazyList.Cons(() => filterChildren(tree)(f), () => filterForest(t(), replacedTrees, f))
+            case ChildFilter.Replace =>
+              loop(t(), tree :: replacedTrees)
+            case ChildFilter.Remove =>
+              loop(t(), replacedTrees)
+          }
+      }
+    loop(trees, replaced)
+  }
+
+  /**
+   * Gives the kept trees of `trees`, then the kept children of each tree in
+   * `replaced`. `trees` are children of a replaced tree, so they are not
+   * replaced again: a tree that is not kept is removed. The loop is stack safe
+   * like the loop in `filterForest`.
+   */
+  private def keptChildren[A](
+      trees: LazyList[Tree[A]]
+    , replaced: List[Tree[A]]
+    , f: A => ChildFilter
+    ): LazyList[Tree[A]] = {
+    @tailrec
+    def loop(current: LazyList[Tree[A]], rest: List[Tree[A]]): LazyList[Tree[A]] =
+      current match {
+        case LazyList.Nil() =>
+          rest match {
+            case next :: others =>
+              loop(next.children.value, others)
+            case Nil =>
+              LazyList.nil
+          }
+        case LazyList.Cons(h, t) =>
+          val tree = h()
+          f(tree.value) match {
+            case ChildFilter.Keep =>
+              LazyList.Cons(() => filterChildren(tree)(f), () => keptChildren(t(), rest, f))
+            case ChildFilter.Replace | ChildFilter.Remove =>
+              loop(t(), rest)
+          }
+      }
+    loop(trees, replaced)
+  }
+
   def unfoldTree[A, B](f: B => A, g: B => List[B], x: B): Tree[A] =
     Tree(f(x), Identity(unfoldForest(f, g, x)))
 

@@ -3,6 +3,8 @@ package hedgehog
 import hedgehog.core._
 import hedgehog.predef._
 
+import scala.annotation.nowarn
+
 trait GenTOps extends MonadGenOps[Gen] {
 
   /**********************************************************************/
@@ -292,20 +294,38 @@ trait MonadGenOps[M[_]] {
    * So a predicate that passes only for values near the range origin can
    * discard often. To avoid the discards, generate from a narrower range
    * instead of filtering.
+   *
+   * The generator does not run again while the value shrinks. Instead, the
+   * predicate runs on each shrink: a shrink that fails it is replaced by its
+   * own direct shrinks that satisfy it, and a discarded shrink is removed. So
+   * every shrink satisfies the predicate, and no shrink is a new random value.
+   * The shrinks that satisfy the predicate come first. The shrinks that
+   * replace the others come after them.
+   *
+   * This is only about the shrinks of this generator. When `filter` is inside
+   * a `flatMap`, a shrink of the outer value runs it again, so the inner value
+   * can be a new random value. An `if` guard in a `for` is a `filter` too.
+   *
+   * The search goes only one level below a shrink that fails the predicate.
+   * So the shrinking can stop before it reaches the smallest counterexample.
+   * This can occur when few values satisfy the predicate, and for lists. To
+   * avoid it, generate only values that satisfy the predicate. For example,
+   * use `map(_ * 7)` instead of `filter(_ % 7 == 0)`, with a range that is 7
+   * times smaller.
+   *
+   * Filters in a row, also `if` guards in a row, can multiply the number of
+   * times that the predicates run while the value shrinks. To avoid that, join
+   * the conditions in one predicate. But the shrinking can then stop at a
+   * larger counterexample, because filters in a row together search more
+   * levels than one filter. To limit the length of a list, use its
+   * [[hedgehog.Range]] instead of `filter`.
    */
-  def filter[A](gen: M[A])(p: A => Boolean)(implicit F: Monad[M], G: MonadGen[M]): M[A] = {
-    def try_(k: Int): M[A] =
-      if (k > 100)
-        discard
-      else
-        F.bind(G.scale(gen, s => Size(math.min(Size.max, s.value + 2 * k))))(x =>
-          if (p(x))
-            F.point(x)
-          else
-            try_(k + 1)
-        )
-    try_(0)
-  }
+  @nowarn("msg=is never used")
+  def filter[A](gen: M[A])(p: A => Boolean)(implicit F: Monad[M], G: MonadGen[M]): M[A] =
+    /* `F` is not used, but it stays in the signature, so that code compiled
+     * against an older Hedgehog that calls `filter` still links.
+     */
+    G.filter(gen, p)
 
   /**
    * Discards the generator if the generated value does not satisfy the predicate.
