@@ -22,6 +22,7 @@ object GenTest extends Properties {
     , property("filter shrinks pass the predicate", testFilterShrinksPass)
     , example("filter does not run the generator again while it shrinks", testFilterDoesNotRunGenWhileShrinking)
     , property("filter shrinks to the smallest counterexample", testFilterShrinksToSmallestCounterexample)
+    , example("filter shrinks the elements of a list before it removes elements to pass the predicate", testFilterShrinksListElements)
     , property("filter on StateT gives the root value of the first try that passes", testStateTFilterRootIsFirstPassingTry)
     , property("filter on StateT starts each try from the start state", testStateTFilterStartsEachTryFromStartState)
     , example("filter on StateT starts a retry from the start state after a failed try", testStateTFilterRetryStartsFromStartState)
@@ -378,6 +379,37 @@ object GenTest extends Properties {
           Result.failure.log(s"Expected a failure, but the status is $status")
       }
     }
+
+  /**
+   * A list that `Gen.list` makes by a removal has only more removals as
+   * shrinks, so its elements cannot shrink any more. When an element shrink
+   * makes two elements equal, the list fails the predicate. `filter` must try
+   * the other element shrinks before the removals below that list. When it
+   * tried the removals first, these seeds gave `List(140, 41)`,
+   * `List(0, 136, 91)` and `List(142, 211, 159, 214)`.
+   */
+  def testFilterShrinksListElements: Result = {
+    val genDistinct = genFilterBase.list(Range.linear(0, 30)).filter(l => l.distinct.length == l.length)
+    Result.all(List(
+      (48L, 2, List(2, 3))
+    , (5L, 3, List(1, 2, 3))
+    , (1L, 4, List(2, 3, 4, 5))
+    ).map { case (seed, length, expected) =>
+      val report = Property.report(
+        PropertyConfig.default
+      , None
+      , Seed.fromLong(seed)
+      , genDistinct.log("l").map(l => Result.assert(l.length < length))
+      )
+      val result = report.status match {
+        case Failed(_, logs) =>
+          logs.headOption ==== Some(ForAll("l", expected.toString))
+        case status =>
+          Result.failure.log(s"Expected a failure, but the status is $status")
+      }
+      result.log(s"seed: $seed")
+    })
+  }
 
   /** A `StateT` generator over `Gen` with an `Int` state. */
   type IntStateGen[A] = hedgehog.predef.StateT[Gen, Int, A]

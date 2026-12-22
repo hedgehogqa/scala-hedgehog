@@ -25,7 +25,8 @@ trait MonadGenT[M[_]] {
    * It never runs `gen` while the value shrinks. It runs `p` on each shrink
    * when the shrinker reads it: a shrink that fails `p` is replaced by its
    * own direct shrinks that pass `p`, and a discarded shrink is removed. It
-   * does not search more than one level below a shrink that fails `p`.
+   * does not search more than one level below a shrink that fails `p`. The
+   * shrinks that pass `p` come before the shrinks that replace the others.
    */
   def filter[A](gen: M[A], p: A => Boolean): M[A]
 }
