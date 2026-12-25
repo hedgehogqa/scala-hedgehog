@@ -147,13 +147,17 @@ case class GenT[A](run: (Size, Seed) => Tree[(Seed, Option[A])]) {
    * The generator does not run again while the value shrinks. Instead, the
    * predicate runs on each shrink: a shrink that fails it is replaced by its
    * own direct shrinks that satisfy it, and a discarded shrink is removed. So
-   * every shrink satisfies the predicate, and no shrink is a new random value.
-   * The shrinks that satisfy the predicate come first. The shrinks that
+   * every shrink satisfies the predicate, and `filter` adds no new random
+   * values. The shrinks that satisfy the predicate come first. The shrinks that
    * replace the others come after them.
    *
-   * This is only about the shrinks of this generator. When `filter` is inside
-   * a `flatMap`, a shrink of the outer value runs it again, so the inner value
-   * can be a new random value. An `if` guard in a `for` is a `filter` too.
+   * A `flatMap` can still give new random values while the value shrinks:
+   *
+   *  - When the generator itself uses `flatMap` (also `Gen.choice1` and
+   *    `Gen.frequency`), its own shrinks can have new random values.
+   *  - When `filter` is inside a `flatMap`, a shrink of the outer value runs it
+   *    again, so the inner value can be a new random value. An `if` guard in a
+   *    `for` is a `filter` too.
    *
    * The search goes only one level below a shrink that fails the predicate.
    * So the shrinking can stop before it reaches the smallest counterexample.
@@ -166,7 +170,11 @@ case class GenT[A](run: (Size, Seed) => Tree[(Seed, Option[A])]) {
    * times that the predicates run while the value shrinks. To avoid that, join
    * the conditions in one predicate. But the shrinking can then stop at a
    * larger counterexample, because filters in a row together search more
-   * levels than one filter. To limit the length of a list, use its
+   * levels than one filter.
+   *
+   * On a long list, one filter that rejects many shrinks can also make the
+   * property run many more times while it shrinks, up to about the square of
+   * the number of shrinks. To limit the length of a list, use its
    * [[hedgehog.Range]] instead of `filter`.
    */
   def filter(p: A => Boolean): GenT[A] =

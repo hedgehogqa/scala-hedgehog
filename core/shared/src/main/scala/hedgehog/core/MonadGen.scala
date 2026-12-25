@@ -23,8 +23,9 @@ trait MonadGenT[M[_]] {
    * discarded.
    *
    * It does not run `gen` again for the shrinks of the generated value. (A
-   * shrink of an outer value in a `flatMap` runs the whole filter again.) It
-   * runs `p` on each shrink when the shrinker reads it: a shrink that fails
+   * shrink of an outer value in a `flatMap` runs the whole filter again. When
+   * `gen` itself uses `flatMap`, its own shrinks can have new random values.)
+   * It runs `p` on each shrink when the shrinker reads it: a shrink that fails
    * `p` is replaced by its own direct shrinks that pass `p`, and a discarded
    * shrink is removed. It does not search more than one level below a shrink
    * that fails `p`. The shrinks that pass `p` come before the shrinks that
