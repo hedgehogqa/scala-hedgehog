@@ -23,6 +23,8 @@ object GenTest extends Properties {
     , example("filter does not run the generator again while it shrinks", testFilterDoesNotRunGenWhileShrinking)
     , property("filter shrinks to the smallest counterexample", testFilterShrinksToSmallestCounterexample)
     , example("filter shrinks the elements of a list before it removes elements to pass the predicate", testFilterShrinksListElements)
+    , example("filter does not run the predicate on an inner shrink before the outer shrinks are tried", testFilterInnerShrinksAreLazy)
+    , example("filter with a predicate that throws on an inner shrink does not stop the outer shrinks", testFilterThrowingPredicateShrinksOuter)
     , property("filter on StateT gives the root value of the first try that passes", testStateTFilterRootIsFirstPassingTry)
     , property("filter on StateT starts each try from the start state", testStateTFilterStartsEachTryFromStartState)
     , example("filter on StateT starts a retry from the start state after a failed try", testStateTFilterRetryStartsFromStartState)
@@ -408,6 +410,78 @@ object GenTest extends Properties {
       }
       result.log(s"seed: $seed")
     })
+  }
+
+  /**
+   * The outer shrinks come before the inner shrinks. So reading the shrinks of
+   * a pair must not run the predicate of the inner `filter` before the
+   * shrinker has tried all the outer shrinks. `filter` runs its predicate to
+   * find the first inner shrink, so the inner shrinks must not be read early.
+   * The outer value is never 0, so it always has shrinks.
+   */
+  def testFilterInnerShrinksAreLazy: Result = {
+    val genOuter = Gen.int(Range.constantFrom(0, 1, 1000))
+    val checked = scala.collection.mutable.ListBuffer.empty[Int]
+    val genInner = genFilterBase.filter { n =>
+      checked += n
+      n >= 500
+    }
+    val genFlatMap =
+      for {
+        a <- genOuter
+        b <- genInner
+      } yield (a, b)
+    Result.all(
+      for {
+        (name, gen) <- List(("flatMap", genFlatMap), ("forTupled", forTupled(genOuter, genInner)))
+        seed <- (1L to 20L).toList
+      } yield {
+        val tree = gen.run(Size(Size.max), Seed.fromLong(seed))
+        checked.clear()
+        val hasShrinks = tree.children.value match {
+          case LazyList.Cons(_, _) => true
+          case LazyList.Nil() => false
+        }
+        Result.all(List(
+          Result.assert(hasShrinks).log("no shrinks")
+        , checked.toList ==== List()
+        )).log(s"$name, seed: $seed")
+      }
+    )
+  }
+
+  /**
+   * The predicate divides by the inner value, so it throws on the shrink 0.
+   * The outer value must still shrink to 10, the smallest counterexample,
+   * because the shrinker tries the outer shrinks first.
+   */
+  def testFilterThrowingPredicateShrinksOuter: Result = {
+    val genInner = Gen.int(Range.constantFrom(0, 1, 100)).filter(d => 1000 / d > 10)
+    val genFlatMap =
+      for {
+        n <- genFilterBase
+        d <- genInner
+      } yield (n, d)
+    Result.all(
+      for {
+        (name, gen) <- List(("flatMap", genFlatMap), ("forTupled", forTupled(genFilterBase, genInner)))
+        seed <- (1L to 5L).toList
+      } yield {
+        /* The last outer value that failed the property is the value that the shrinking reached. */
+        val failed = scala.collection.mutable.ListBuffer.empty[Int]
+        val _ = Property.report(
+          PropertyConfig.default
+        , None
+        , Seed.fromLong(seed)
+        , gen.forAll.map { case (n, _) =>
+            if (n >= 10)
+              failed += n
+            Result.assert(n < 10)
+          }
+        )
+        (failed.lastOption ==== Some(10)).log(s"$name, seed: $seed")
+      }
+    )
   }
 
   /** A `StateT` generator over `Gen` with an `Int` state. */
