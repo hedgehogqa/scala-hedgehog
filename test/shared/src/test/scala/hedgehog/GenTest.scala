@@ -25,6 +25,7 @@ object GenTest extends Properties {
     , example("filter shrinks the elements of a list before it removes elements to pass the predicate", testFilterShrinksListElements)
     , example("filter does not run the predicate on an inner shrink before the outer shrinks are tried", testFilterInnerShrinksAreLazy)
     , example("filter with a predicate that throws on an inner shrink does not stop the outer shrinks", testFilterThrowingPredicateShrinksOuter)
+    , example("an if guard gives the same tree as filter", testIfGuardMatchesFilter)
     , property("filter on StateT gives the root value of the first try that passes", testStateTFilterRootIsFirstPassingTry)
     , property("filter on StateT starts each try from the start state", testStateTFilterStartsEachTryFromStartState)
     , example("filter on StateT starts a retry from the start state after a failed try", testStateTFilterRetryStartsFromStartState)
@@ -482,6 +483,25 @@ object GenTest extends Properties {
         (failed.lastOption ==== Some(10)).log(s"$name, seed: $seed")
       }
     )
+  }
+
+  /**
+   * An `if` guard in a `for` uses `filter`, so it retries and gives the same
+   * root and shrinks. `ensure` gives a discard for a seed whose first value is
+   * odd, and a guard that does nothing gives the odd value.
+   */
+  def testIfGuardMatchesFilter: Result = {
+    val genGuarded =
+      for {
+        n <- genFilterBase
+        if isEven(n)
+      } yield n
+    Result.all((1L to 20L).toList.map { seed =>
+      def tree(gen: Gen[Int]): TTree[(Seed, Option[Int])] =
+        TTree.fromTree(3, 20, gen.run(Size(Size.max), Seed.fromLong(seed)))
+      val difference = firstTreeDifference[(Seed, Option[Int])](tree(genGuarded), tree(genFilterBase.filter(isEven)), _.toString)
+      Result.assert(difference.isEmpty).log(s"seed: $seed, ${difference.getOrElse("")}")
+    })
   }
 
   /** A `StateT` generator over `Gen` with an `Int` state. */
