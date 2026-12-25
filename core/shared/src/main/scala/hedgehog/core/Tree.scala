@@ -50,10 +50,10 @@ abstract class TreeImplicits2 extends TreeImplicits1 {
       def ap[A, B](fa: => Tree[A])(f: => Tree[A => B]): Tree[B] =
         Tree(
           f.value(fa.value)
-        , Identity(
-             f.children.value.map(fl => ap(fa)(fl))
-          ++ fa.children.value.map(fal => ap(fal)(f))
-          )
+        , Identity(Tree.append(
+            f.children.value.map(fl => ap(fa)(fl))
+          , () => fa.children.value.map(fal => ap(fal)(f))
+          ))
         )
     }
 }
@@ -71,9 +71,27 @@ object Tree extends TreeImplicits2 {
       override def bind[A, B](fa: Tree[A])(f: A => Tree[B]): Tree[B] = {
         val y = f(fa.value)
         Tree(
-          y.value, fa.children.flatMap(x => y.children.map(ys => x.map(_.flatMap(f)) ++ ys))
+          y.value, fa.children.map(x => Tree.append(x.map(_.flatMap(f)), () => y.children.value))
         )
       }
+    }
+
+  /**
+   * `xs`, then `ys`. Unlike `LazyList.++`, it reads `ys` only after all of
+   * `xs`.
+   *
+   * `bind` and `ap` use it to put the outer shrinks before the inner shrinks.
+   * Reading the inner shrinks can run code of the user: `filter` runs its
+   * predicate to find the first shrink that passes. So a predicate that throws
+   * on an inner shrink must not stop the shrinker before it tries the outer
+   * shrinks.
+   */
+  private[core] def append[A](xs: LazyList[A], ys: () => LazyList[A]): LazyList[A] =
+    xs match {
+      case LazyList.Nil() =>
+        ys()
+      case LazyList.Cons(h, t) =>
+        LazyList.Cons(h, () => append(t(), ys))
     }
 
   /** Stack-safe `sequence` with `TreeApplicative`. */
