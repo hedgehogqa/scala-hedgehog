@@ -166,11 +166,17 @@ case class GenT[A](run: (Size, Seed) => Tree[(Seed, Option[A])]) {
    * use `map(_ * 7)` instead of `filter(_ % 7 == 0)`, with a range that is 7
    * times smaller.
    *
-   * Filters in a row, also `if` guards in a row, can multiply the number of
-   * times that the predicates run while the value shrinks. To avoid that, join
-   * the conditions in one predicate. But the shrinking can then stop at a
-   * larger counterexample, because filters in a row together search more
-   * levels than one filter.
+   * Filters in a row, also `if` guards in a row, filter the shrinks as one
+   * filter with all the conditions. Each filter still does its own tries for
+   * the generated value.
+   *
+   * This is not so when something else is between two filters, such as a `map`
+   * or a `b = f(a)` line in a `for`. Then each filter searches one level below
+   * the shrinks of the filter before it, so the predicates and the property can
+   * run many more times while the value shrinks. With 3 or more such filters,
+   * the shrinking can seem to hang. A property that passes also shrinks values
+   * when it uses labels, for example with `classify` or `collect`. To avoid
+   * this, join the conditions in one predicate.
    *
    * On a long list, one filter that rejects many shrinks can also make the
    * property run many more times while it shrinks, up to about the square of
