@@ -193,7 +193,9 @@ object Tree extends TreeImplicits2 {
    * `replaced` has the replaced trees before `trees`, the last one first. It
    * has the functions that compute them, not the trees. A tree of a long list
    * is large, and the shrinker can read many kept trees before it needs the
-   * replaced ones, so keeping the trees could use up the memory.
+   * replaced ones, so keeping the trees could use up the memory. This does not
+   * help when `trees` come from another `filterChildren`, because the function
+   * of a kept tree holds the tree that was computed for the filter.
    *
    * The loop skips the trees that it replaces or removes without a stack frame
    * for each of them, so many such trees in a row do not overflow the stack.
