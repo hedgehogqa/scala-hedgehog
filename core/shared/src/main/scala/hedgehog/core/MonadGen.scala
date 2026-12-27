@@ -20,7 +20,8 @@ trait MonadGenT[M[_]] {
    * When the generated value fails `p`, it runs `gen` again. Try `k` (from 0
    * to 100) runs `gen` with the size that `filter` gets plus `2 * k`, up to
    * [[hedgehog.Size.max]]. When all 101 tries fail, the whole generator is
-   * discarded.
+   * discarded. When `gen` discards, `filter` discards too and does not try
+   * again.
    *
    * It does not run `gen` again for the shrinks of the generated value. (A
    * shrink of an outer value in a `flatMap` runs the whole filter again. When
