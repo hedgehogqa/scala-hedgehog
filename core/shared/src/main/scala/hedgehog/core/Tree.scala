@@ -50,10 +50,13 @@ abstract class TreeImplicits2 extends TreeImplicits1 {
       def ap[A, B](fa: => Tree[A])(f: => Tree[A => B]): Tree[B] =
         Tree(
           f.value(fa.value)
-        , Identity(Tree.append(
-            f.children.value.map(fl => ap(fa)(fl))
-          , () => fa.children.value.map(fal => ap(fal)(f))
-          ))
+        , Identity(f.children.value match {
+            case LazyList.Nil() =>
+              /* Without `Tree.append`, a long `sequence` of trees that have no children needs less stack. */
+              fa.children.value.map(fal => ap(fal)(f))
+            case fls =>
+              Tree.append(fls.map(fl => ap(fa)(fl)), () => fa.children.value.map(fal => ap(fal)(f)))
+          })
         )
     }
 }
