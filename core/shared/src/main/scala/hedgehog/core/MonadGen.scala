@@ -49,26 +49,59 @@ object MonadGenT {
         gen.shrink(f)
 
       def filter[A](gen: GenT[A], p: A => Boolean): GenT[A] =
-        GenT { (size, seed) =>
-          @tailrec
-          def try_(k: Int, trySeed: Seed): Tree[(Seed, Option[A])] =
-            if (k > 100)
-              Tree.TreeApplicative.point((trySeed, Option.empty[A]))
-            else {
-              val tree = gen.run(Size(math.min(Size.max, size.value + 2 * k)), trySeed)
-              tree.value match {
-                case (nextSeed, Some(a)) =>
-                  if (p(a))
-                    Tree.filterChildren(tree)(shrinkFilter(p))
-                  else
-                    try_(k + 1, nextSeed)
-                case (_, None) =>
-                  /* `gen` discarded, so `filter` discards too. */
-                  Tree.TreeApplicative.point(tree.value)
-              }
-            }
-          try_(0, seed)
+        gen match {
+          case filtered: FilteredGenT[A] =>
+            new FilteredGenT[A](firstPassingTry(filtered.unfiltered, p), a => filtered.p(a) && p(a))
+          case _ =>
+            new FilteredGenT[A](firstPassingTry(gen.run, p), p)
         }
+    }
+
+  /**
+   * A generator that `filter` made. `unfiltered` gives the tree of the first
+   * try that passes, with its shrinks not filtered yet. So the next `filter`
+   * in a row can join the predicates for the shrinks, and still does its own
+   * tries for the generated value.
+   *
+   * If the next `filter` searched below the shrinks that this one filtered,
+   * each filter in a row would make the shrinker try many more values. If it
+   * joined the predicates for the generated value too, the filters would share
+   * one set of 101 tries. Then the same seed could give another value, and a
+   * rare value could be discarded more often.
+   */
+  private final class FilteredGenT[A](
+      val unfiltered: (Size, Seed) => Tree[(Seed, Option[A])]
+    , val p: A => Boolean
+    ) extends GenT[A]((size, seed) => Tree.filterChildren(unfiltered(size, seed))(shrinkFilter(p)))
+
+  /**
+   * Gives the tree of the first try whose value passes `p`. Its shrinks are not
+   * filtered. A discarded try, or 101 tries that fail, give a discard with no
+   * shrinks.
+   */
+  private def firstPassingTry[A](
+      run: (Size, Seed) => Tree[(Seed, Option[A])]
+    , p: A => Boolean
+    ): (Size, Seed) => Tree[(Seed, Option[A])] =
+    (size, seed) => {
+      @tailrec
+      def try_(k: Int, trySeed: Seed): Tree[(Seed, Option[A])] =
+        if (k > 100)
+          Tree.TreeApplicative.point((trySeed, Option.empty[A]))
+        else {
+          val tree = run(Size(math.min(Size.max, size.value + 2 * k)), trySeed)
+          tree.value match {
+            case (nextSeed, Some(a)) =>
+              if (p(a))
+                tree
+              else
+                try_(k + 1, nextSeed)
+            case (_, None) =>
+              /* The generator discarded, so `filter` discards too. */
+              Tree.TreeApplicative.point(tree.value)
+          }
+        }
+      try_(0, seed)
     }
 
   /**
