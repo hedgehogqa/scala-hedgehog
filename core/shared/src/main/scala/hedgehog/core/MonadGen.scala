@@ -51,10 +51,14 @@ object MonadGenT {
 
       def filter[A](gen: GenT[A], p: A => Boolean): GenT[A] =
         gen match {
-          case filtered: FilteredGenT[A] =>
-            new FilteredGenT[A](firstPassingTry(filtered.unfiltered, p), a => filtered.p(a) && p(a))
+          case filtered: FilteredGenT[x, A] =>
+            new FilteredGenT[x, A](
+              firstPassingTry(filtered.unfiltered, (y: x) => p(filtered.f(y)))
+            , y => filtered.p(y) && p(filtered.f(y))
+            , filtered.f
+            )
           case _ =>
-            new FilteredGenT[A](firstPassingTry(gen.run, p), p)
+            new FilteredGenT[A, A](firstPassingTry(gen.run, p), p, identity)
         }
     }
 
@@ -64,16 +68,26 @@ object MonadGenT {
    * in a row can join the predicates for the shrinks, and still does its own
    * tries for the generated value.
    *
+   * `f` is the function of the `map` calls after the filter. `map` only
+   * remembers it, so a filter after a `map` is joined too. The predicate of
+   * that filter needs the result of `f`, so `f` runs one more time for each
+   * shrink that such a filter checks.
+   *
    * If the next `filter` searched below the shrinks that this one filtered,
    * each filter in a row would make the shrinker try many more values. If it
    * joined the predicates for the generated value too, the filters would share
    * one set of 101 tries. Then the same seed could give another value, and a
    * rare value could be discarded more often.
    */
-  private final class FilteredGenT[A](
-      val unfiltered: (Size, Seed) => Tree[(Seed, Option[A])]
-    , val p: A => Boolean
-    ) extends GenT[A]((size, seed) => Tree.filterChildren(unfiltered(size, seed))(shrinkFilter(p)))
+  private final class FilteredGenT[X, A](
+      val unfiltered: (Size, Seed) => Tree[(Seed, Option[X])]
+    , val p: X => Boolean
+    , val f: X => A
+    ) extends GenT[A]((size, seed) =>
+        Tree.filterChildren(unfiltered(size, seed))(shrinkFilter(p)).map(t => (t._1, t._2.map(f)))) {
+    override def map[B](g: A => B): GenT[B] =
+      new FilteredGenT[X, B](unfiltered, p, x => g(f(x)))
+  }
 
   /**
    * Gives the tree of the first try whose value passes `p`. Its shrinks are not

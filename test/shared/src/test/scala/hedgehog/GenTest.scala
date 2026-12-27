@@ -28,6 +28,8 @@ object GenTest extends Properties {
     , example("an if guard gives the same tree as filter", testIfGuardMatchesFilter)
     , property("filters in a row do their own tries and filter the shrinks as one filter", testFiltersInARowMatchReference)
     , example("filters in a row do not run the property many times while it shrinks", testFiltersInARowPropertyRuns)
+    , example("filters on a list with a line between them do not run the property many times while it shrinks", testListFiltersPropertyRuns)
+    , example("filters in a row run the first predicate first on a shrink", testFiltersInARowPredicateOrder)
     , property("filter on StateT gives the root value of the first try that passes", testStateTFilterRootIsFirstPassingTry)
     , property("filter on StateT starts each try from the start state", testStateTFilterStartsEachTryFromStartState)
     , example("filter on StateT starts a retry from the start state after a failed try", testStateTFilterRetryStartsFromStartState)
@@ -524,23 +526,77 @@ object GenTest extends Properties {
       if isMultipleOf5(n)
     } yield n
 
+  /** The same filters as in `genFiltersInARow`, with a `map` between them. */
+  def genFiltersWithMap: Gen[Int] =
+    genFilterBase
+      .filter(isEven)
+      .map(_ + 1)
+      .filter(n => isMultipleOf3(n - 1))
+      .map(_ - 1)
+      .filter(isMultipleOf5)
+
+  /** A `b = f(a)` line in a `for` is a `map`. */
+  def genGuardsWithLines: Gen[Int] =
+    for {
+      n <- genFilterBase
+      if isEven(n)
+      a = n + 1
+      if isMultipleOf3(a - 1)
+      b = a - 1
+      if isMultipleOf5(b)
+    } yield b
+
+  /** `Gen.fromSome` is a `filter` and then a `map`. */
+  def genNestedFromSome: Gen[Int] = {
+    def keep(p: Int => Boolean)(n: Int): Option[Int] =
+      if (p(n)) Some(n) else None
+    Gen.fromSome(Gen.fromSome(Gen.fromSome(genFilterBase.map(keep(isEven))).map(keep(isMultipleOf3))).map(keep(isMultipleOf5)))
+  }
+
+  def genStateTCountRuns: IntStateGen[Int] = {
+    val st = hedgehog.predef.stateT[Gen]
+    for {
+      _ <- st.modify[Int](_ + 1)
+      a <- st.lift[Int, Int](genFilterBase)
+    } yield a
+  }
+
   /** Filters in a row on `StateT`. The generator adds 1 to the state. */
   def genStateTFiltersInARow: IntStateGen[Int] = {
-    val st = hedgehog.predef.stateT[Gen]
     val M = MonadGen[hedgehog.predef.StateT[Gen, Int, *]]
-    val genCountRuns: IntStateGen[Int] =
-      for {
-        _ <- st.modify[Int](_ + 1)
-        a <- st.lift[Int, Int](genFilterBase)
-      } yield a
-    M.filter(M.filter(M.filter(genCountRuns)(isEven))(isMultipleOf3))(isMultipleOf5)
+    M.filter(M.filter(M.filter(genStateTCountRuns)(isEven))(isMultipleOf3))(isMultipleOf5)
   }
+
+  /** Like `genStateTFiltersInARow`, with a `map` between the filters. */
+  def genStateTFiltersWithMap: IntStateGen[Int] = {
+    val M = MonadGen[hedgehog.predef.StateT[Gen, Int, *]]
+    M.filter(
+      M.filter(M.filter(genStateTCountRuns)(isEven).map(_ + 1))(n => isMultipleOf3(n - 1)).map(_ - 1)
+    )(isMultipleOf5)
+  }
+
+  /** Filters in a row and filters with only a `map` between them. All of them give the same tree. */
+  def genJoinedFilters: List[(String, Gen[Int])] =
+    List(
+      ("filter", genFiltersInARow)
+    , ("if guards", genGuardsInARow)
+    , ("filter with map", genFiltersWithMap)
+    , ("if guards with b = f(a) lines", genGuardsWithLines)
+    , ("fromSome", genNestedFromSome)
+    )
+
+  def genStateTJoinedFilters: List[(String, IntStateGen[Int])] =
+    List(
+      ("StateT", genStateTFiltersInARow)
+    , ("StateT with map", genStateTFiltersWithMap)
+    )
 
   /**
    * Each filter in a row does its own tries, so the root value and the next
    * seed are those of nested `firstPassingTree` calls. They are not those of
    * one filter with the joined conditions, which has only one set of 101
-   * tries. The shrinks are filtered once, with the joined conditions. See
+   * tries. The shrinks are filtered once, with the joined conditions. A `map`
+   * between the filters does not change this. See
    * `testFilterShrinksComeFromFirstPassingTry` for the depths.
    */
   def testFiltersInARowMatchReference: Property =
@@ -554,12 +610,15 @@ object GenTest extends Properties {
       val unfiltered = TTree.fromTree(4, 100, tries.run(Size(start), seed))
       val joined = shrinkFilter[Int](n => isEven(n) && isMultipleOf3(n) && isMultipleOf5(n))(_)
       val expected = takeDepth(2, TreeTest.filterChildrenReference(unfiltered)(joined))
-      Result.all(List(
-        (TTree.fromTree(2, 100, genFiltersInARow.run(Size(start), seed)) ==== expected).log("filter")
-      , (TTree.fromTree(2, 100, genGuardsInARow.run(Size(start), seed)) ==== expected).log("if guards")
-      , (TTree.fromTree(2, 100, genStateTFiltersInARow.run(5).run(Size(start), seed)) ====
-          mapTTree(expected) { case (nodeSeed, value) => (nodeSeed, value.map(a => (6, a))) }).log("StateT")
-      ))
+      val expectedWithState =
+        mapTTree(expected) { case (nodeSeed, value) => (nodeSeed, value.map(a => (6, a))) }
+      Result.all(
+        genJoinedFilters.map { case (name, gen) =>
+          (TTree.fromTree(2, 100, gen.run(Size(start), seed)) ==== expected).log(name)
+        } ++ genStateTJoinedFilters.map { case (name, gen) =>
+          (TTree.fromTree(2, 100, gen.run(5).run(Size(start), seed)) ==== expectedWithState).log(name)
+        }
+      )
     }
 
   /**
@@ -569,35 +628,99 @@ object GenTest extends Properties {
    * for one more filter.
    */
   def testFiltersInARowPropertyRuns: Result = {
-    def run(gen: Gen[Int], seed: Long): Result = {
-      val runs = scala.collection.mutable.ListBuffer.empty[Int]
-      val report = Property.report(
-        PropertyConfig.default
-      , None
-      , Seed.fromLong(seed)
-      , gen.forAll.map { n =>
-          runs += n
-          Result.assert(n < 300)
-        }
-      )
-      val failed = report.status match {
-        case Failed(_, _) => true
-        case _ => false
-      }
-      Result.all(List(
-        Result.assert(failed).log(s"Expected a failure, but the status is ${report.status}")
-      , Result.assert(runs.length <= 500).log(s"the property ran ${runs.length} times")
-      ))
+    val gens = genJoinedFilters ++ genStateTJoinedFilters.map { case (name, gen) =>
+      (name, gen.run(0).map { case (_, a) => a })
     }
     Result.all(
       for {
-        (name, gen) <- List(
-          ("filter", genFiltersInARow)
-        , ("if guards", genGuardsInARow)
-        , ("StateT", genStateTFiltersInARow.run(0).map { case (_, a) => a })
+        (name, gen) <- gens
+        seed <- (1L to 5L).toList
+      } yield checkPropertyRuns(gen, seed, 500)(_ < 300).log(s"$name, seed: $seed")
+    )
+  }
+
+  /**
+   * Checks that a property that asserts `p` fails, and that it runs at most
+   * `limit` times. It throws after more runs, which stops the shrinking, so
+   * this check cannot hang.
+   */
+  def checkPropertyRuns[A](gen: Gen[A], seed: Long, limit: Int)(p: A => Boolean): Result = {
+    val runs = scala.collection.mutable.ListBuffer.empty[A]
+    val report = Property.report(
+      PropertyConfig.default
+    , None
+    , Seed.fromLong(seed)
+    , gen.forAll.map { a =>
+        runs += a
+        if (runs.length > limit)
+          sys.error(s"the property ran more than $limit times")
+        else
+          Result.assert(p(a))
+      }
+    )
+    val failed = report.status match {
+      case Failed(_, _) => true
+      case _ => false
+    }
+    Result.all(List(
+      Result.assert(failed).log(s"Expected a failure, but the status is ${report.status}")
+    , Result.assert(runs.length <= limit).log(s"the property ran more than $limit times")
+    ))
+  }
+
+  /**
+   * On a list, 2 filters are enough to make the property run millions of times
+   * when the second one searches below the shrinks of the first one.
+   */
+  def testListFiltersPropertyRuns: Result = {
+    val gen =
+      for {
+        xs <- genFilterBase.list(Range.linear(0, 30))
+        if isEven(xs.sum)
+        total = xs.sum
+        if isMultipleOf3(total)
+      } yield xs
+    Result.all((1L to 3L).toList.map { seed =>
+      checkPropertyRuns(gen, seed, 10000)(_.sum < 5000).log(s"seed: $seed")
+    })
+  }
+
+  /**
+   * The second predicate can need the first one. Here it divides by the value,
+   * so it must not run on the shrink 0, which fails the first predicate. When
+   * it ran first, it threw and stopped the shrinking at a larger value.
+   */
+  def testFiltersInARowPredicateOrder: Result = {
+    val gen = Gen.int(Range.constantFrom(0, 1, 100))
+    val genGuards =
+      for {
+        n <- gen
+        if n != 0
+        if 1000 / n > 10
+      } yield n
+    Result.all(
+      for {
+        (name, filtered) <- List(
+          ("filter", gen.filter(_ != 0).filter(1000 / _ > 10))
+        , ("if guards", genGuards)
+        , ("filter with map", gen.filter(_ != 0).map(n => (n, n)).filter { case (n, _) => 1000 / n > 10 }.map(_._1))
         )
         seed <- (1L to 5L).toList
-      } yield run(gen, seed).log(s"$name, seed: $seed")
+      } yield {
+        val report = Property.report(
+          PropertyConfig.default
+        , None
+        , Seed.fromLong(seed)
+        , filtered.log("n").map(n => Result.assert(n < 5))
+        )
+        val result = report.status match {
+          case Failed(_, logs) =>
+            logs.headOption ==== Some(ForAll("n", "5"))
+          case status =>
+            Result.failure.log(s"Expected a failure, but the status is $status")
+        }
+        result.log(s"$name, seed: $seed")
+      }
     )
   }
 
