@@ -178,7 +178,10 @@ object Tree extends TreeImplicits2 {
    * children of its replaced children, only when the shrinker reads the
    * filtered children of that tree. It runs on the children of the replaced
    * children only after it ran on all the children of the tree. Reading the
-   * filtered children once runs `f` at most once on each of them.
+   * filtered children once runs `f` at most once on each of them. It computes
+   * each kept child once, but a replaced child twice: once for `f`, and once
+   * for its children. So the `map` and `flatMap` functions of the user run
+   * again for a replaced child.
    */
   private[hedgehog] def filterChildren[A](tree: Tree[A])(f: A => ChildFilter): Tree[A] =
     Tree(tree.value, tree.children.map(filterForest(_, List.empty, f)))
@@ -187,17 +190,21 @@ object Tree extends TreeImplicits2 {
    * Gives the kept trees of `trees`, then the kept children of the replaced
    * trees.
    *
-   * `replaced` has the replaced trees before `trees`, the last one first. The
-   * loop skips the trees that it replaces or removes without a stack frame for
-   * each of them, so many such trees in a row do not overflow the stack.
+   * `replaced` has the replaced trees before `trees`, the last one first. It
+   * has the functions that compute them, not the trees. A tree of a long list
+   * is large, and the shrinker can read many kept trees before it needs the
+   * replaced ones, so keeping the trees could use up the memory.
+   *
+   * The loop skips the trees that it replaces or removes without a stack frame
+   * for each of them, so many such trees in a row do not overflow the stack.
    */
   private def filterForest[A](
       trees: LazyList[Tree[A]]
-    , replaced: List[Tree[A]]
+    , replaced: List[() => Tree[A]]
     , f: A => ChildFilter
     ): LazyList[Tree[A]] = {
     @tailrec
-    def loop(current: LazyList[Tree[A]], replacedTrees: List[Tree[A]]): LazyList[Tree[A]] =
+    def loop(current: LazyList[Tree[A]], replacedTrees: List[() => Tree[A]]): LazyList[Tree[A]] =
       current match {
         case LazyList.Nil() =>
           keptChildren(LazyList.nil, replacedTrees.reverse, f)
@@ -207,7 +214,7 @@ object Tree extends TreeImplicits2 {
             case ChildFilter.Keep =>
               LazyList.Cons(() => filterChildren(tree)(f), () => filterForest(t(), replacedTrees, f))
             case ChildFilter.Replace =>
-              loop(t(), tree :: replacedTrees)
+              loop(t(), h :: replacedTrees)
             case ChildFilter.Remove =>
               loop(t(), replacedTrees)
           }
@@ -223,16 +230,16 @@ object Tree extends TreeImplicits2 {
    */
   private def keptChildren[A](
       trees: LazyList[Tree[A]]
-    , replaced: List[Tree[A]]
+    , replaced: List[() => Tree[A]]
     , f: A => ChildFilter
     ): LazyList[Tree[A]] = {
     @tailrec
-    def loop(current: LazyList[Tree[A]], rest: List[Tree[A]]): LazyList[Tree[A]] =
+    def loop(current: LazyList[Tree[A]], rest: List[() => Tree[A]]): LazyList[Tree[A]] =
       current match {
         case LazyList.Nil() =>
           rest match {
             case next :: others =>
-              loop(next.children.value, others)
+              loop(next().children.value, others)
             case Nil =>
               LazyList.nil
           }
