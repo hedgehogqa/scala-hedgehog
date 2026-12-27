@@ -312,10 +312,10 @@ trait MonadGenOps[M[_]] {
    *
    * The search goes only one level below a shrink that fails the predicate.
    * So the shrinking can stop before it reaches the smallest counterexample.
-   * This can occur when few values satisfy the predicate, and for lists. To
-   * avoid it, generate only values that satisfy the predicate. For example,
-   * use `map(_ * 7)` instead of `filter(_ % 7 == 0)`, with a range that is 7
-   * times smaller.
+   * This can occur when few values satisfy the predicate, for lists, and for
+   * generators that use `flatMap`. To avoid it, generate only values that
+   * satisfy the predicate. For example, use `map(_ * 7)` instead of
+   * `filter(_ % 7 == 0)`, with a range that is 7 times smaller.
    *
    * Filters in a row, also `if` guards in a row, filter the shrinks as one
    * filter with all the conditions. Each filter still does its own tries for
