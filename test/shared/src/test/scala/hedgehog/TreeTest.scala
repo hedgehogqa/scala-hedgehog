@@ -22,6 +22,7 @@ object TreeTest extends Properties {
     , example("filterChildren does not read the next siblings or the children of a kept child", testFilterChildrenKeepIsLazy)
     , example("filterChildren does not read a replaced child before the kept children, or its next siblings", testFilterChildrenReplaceIsLazy)
     , example("filterChildren runs the filter once on each child", testFilterChildrenRunsFilterOnce)
+    , example("filterChildren computes each kept child once", testFilterChildrenComputesKeptOnce)
     , property("filterChildren matches a strict reference", testFilterChildrenMatchesReference)
     , example("filterChildren is stack safe for many replaced and removed children", testFilterChildrenStackSafe)
     )
@@ -227,6 +228,33 @@ object TreeTest extends Properties {
     , filtered.toList ==== List(1, 4, -1, 5, 2, 3, 6)
     ))
   }
+
+  /**
+   * Computing a child runs the `map` and `flatMap` functions of the user, so
+   * `filterChildren` must compute a kept child only once. 2, 4 and 6 are kept,
+   * and 6 comes from the replaced child 1. A replaced child is computed again
+   * when its children are read, so the test does not count it.
+   */
+  def testFilterChildrenComputesKeptOnce: Result = {
+    val computed = scala.collection.mutable.ListBuffer.empty[Int]
+    val tree = Tree(0, predef.Identity(LazyList(
+        leaf(2)
+      , Tree(1, predef.Identity(LazyList(leaf(3), leaf(6))))
+      , leaf(4)
+      ))).map { n =>
+        computed += n
+        n
+      }
+    computed.clear()
+    val children = Tree.filterChildren(tree)(evenFilter).children.value.toList(10).map(_.value)
+    Result.all(List(
+      children ==== List(2, 4, 6)
+    , computed.toList.filter(isKept) ==== List(2, 4, 6)
+    ))
+  }
+
+  def isKept(n: Int): Boolean =
+    evenFilter(n) == Tree.ChildFilter.Keep
 
   /**
    * The strict definition of `filterChildren`: the kept children, then the
