@@ -919,8 +919,8 @@ object GenTest extends Properties {
   /**
    * `Gen.list` with a lower bound makes discarded shrinks with large subtrees.
    * With a predicate that always passes, `filter` must remove only those
-   * discards, and must not search below them. The expected tree removes the
-   * discards before `TTree.fromTree` cuts it to 30 children, so a run of
+   * discards. `testFilterRemovesDiscardedShrinks` checks that `filter` does not
+   * search below a discard. The expected tree removes the discards before `TTree.fromTree` cuts it to 30 children, so a run of
    * discards before a valid shrink does not make the two trees differ. The
    * trees have up to 30^3 nodes, so a failure logs only the first difference,
    * not the trees.
