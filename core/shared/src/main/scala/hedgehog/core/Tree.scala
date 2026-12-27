@@ -74,7 +74,13 @@ object Tree extends TreeImplicits2 {
       override def bind[A, B](fa: Tree[A])(f: A => Tree[B]): Tree[B] = {
         val y = f(fa.value)
         Tree(
-          y.value, fa.children.map(x => Tree.append(x.map(_.flatMap(f)), () => y.children.value))
+          y.value, fa.children.map {
+            case LazyList.Nil() =>
+              /* As in `ap`, a long chain of `flatMap` calls on trees that have no children needs less stack. */
+              y.children.value
+            case x =>
+              Tree.append(x.map(_.flatMap(f)), () => y.children.value)
+          }
         )
       }
     }
