@@ -30,6 +30,7 @@ object GenTest extends Properties {
     , example("filters in a row do not run the property many times while it shrinks", testFiltersInARowPropertyRuns)
     , example("filters on a list with a line between them do not run the property many times while it shrinks", testListFiltersPropertyRuns)
     , example("a filter that rejects many shrinks of a list does not run the property many times while it shrinks", testListFilterPropertyRuns)
+    , example("a filter on the length and the sum of a list shrinks to a short list", testListFilterReachesShortList)
     , example("filters in a row run the first predicate first on a shrink", testFiltersInARowPredicateOrder)
     , property("filter on StateT gives the root value of the first try that passes", testStateTFilterRootIsFirstPassingTry)
     , property("filter on StateT starts each try from the start state", testStateTFilterStartsEachTryFromStartState)
@@ -689,21 +690,45 @@ object GenTest extends Properties {
   /**
    * Each rejected shrink of a list has about as many shrinks as the list. When
    * `filter` kept all that passed, the first generator ran the property more
-   * than 6,000 times for seed 7, and the second one more than 400,000 times
-   * for seed 1.
+   * than 90,000 times for the seeds 20 and 29, and the second one more than
+   * 400,000 times for seed 1.
    */
   def testListFilterPropertyRuns: Result = {
-    val small = genFilterBase.list(Range.linear(0, 100)).filter(_.sum % 7 == 0)
+    val small = genFilterBase.list(Range.linear(0, 300)).filter(_.sum % 7 == 0)
     val large = Gen.int(Range.linear(0, Int.MaxValue))
       .list(Range.linear(1, 1000))
       .filter(xs => total(xs) % 2 == 0)
     Result.all(
-      (1L to 10L).toList.map { seed =>
-        checkPropertyRuns(small, seed, 5000)(_.sum < 5000).log(s"small elements, seed: $seed")
+      List(1L, 2L, 3L, 20L, 29L).map { seed =>
+        checkPropertyRuns(small, seed, 15000)(_.sum < 20000).log(s"small elements, seed: $seed")
       } ++ (1L to 3L).toList.map { seed =>
-        checkPropertyRuns(large, seed, 10000)(total(_) < (1L << 33)).log(s"large elements, seed: $seed")
+        checkPropertyRuns(large, seed, 15000)(total(_) < (1L << 33)).log(s"large elements, seed: $seed")
       }
     )
+  }
+
+  /**
+   * The shrinks of the first rejected element shrinks that pass can use up the
+   * search limit of `filter`, so that it never reaches the shorter lists below
+   * the rejected removals. With a limit of 3,000, this example stopped at a list
+   * of 69 elements. 12 is the smallest length that fails the property and passes
+   * the filter.
+   */
+  def testListFilterReachesShortList: Result = {
+    val gen = Gen.int(Range.linear(0, 1000000))
+      .list(Range.linear(1, 100))
+      .filter(xs => xs.length % 3 == 0 && total(xs) % 2 == 0)
+    val failures = scala.collection.mutable.ListBuffer.empty[List[Int]]
+    val property =
+      for {
+        xs <- gen.forAll
+      } yield {
+        val passed = xs.count(_ >= 1000) < 10
+        if (passed) () else failures += xs
+        Result.assert(passed)
+      }
+    val _ = Property.report(PropertyConfig.default, None, Seed.fromLong(19), property)
+    failures.lastOption.map(_.length) ==== Some(12)
   }
 
   /** The sum of `xs` without `Int` overflow. */

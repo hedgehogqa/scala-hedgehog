@@ -24,7 +24,7 @@ object TreeTest extends Properties {
     , example("filterChildren runs the filter once on each child", testFilterChildrenRunsFilterOnce)
     , example("filterChildren computes each kept child once and a replaced child twice", testFilterChildrenComputations)
     , property("filterChildren matches a strict reference", testFilterChildrenMatchesReference)
-    , example("filterChildren keeps at most 3000 children of the replaced children", testFilterChildrenSearchLimit)
+    , example("filterChildren keeps at most 10000 children of the replaced children", testFilterChildrenSearchLimit)
     , example("filterChildren does not count the rejected children for the search limit", testFilterChildrenSearchLimitSkipsRejected)
     , example("filterChildren does not compute the children after the search limit", testFilterChildrenSearchLimitIsLazy)
     , example("filterChildren is stack safe for many replaced and removed children", testFilterChildrenStackSafe)
@@ -110,6 +110,23 @@ object TreeTest extends Properties {
 
   def leaf(n: Int): Tree[Int] =
     Tree(n, predef.Identity(LazyList.nil[Tree[Int]]))
+
+  /**
+   * All the children of `tree`. It reads them in a loop, because
+   * `LazyList.toList` uses a stack frame for each child, and 10,000 children
+   * overflow the stack on Scala.js.
+   */
+  def allChildren[A](tree: Tree[A]): List[Tree[A]] = {
+    @tailrec
+    def loop(current: LazyList[Tree[A]], read: List[Tree[A]]): List[Tree[A]] =
+      current match {
+        case LazyList.Nil() =>
+          read.reverse
+        case LazyList.Cons(h, t) =>
+          loop(t(), h() :: read)
+      }
+    loop(tree.children.value, List.empty)
+  }
 
   /** A tree whose children throw when they are read. */
   def unreadable(n: Int): Tree[Int] =
@@ -293,7 +310,7 @@ object TreeTest extends Properties {
 
   /**
    * The limit counts the kept children of all the replaced children together.
-   * 6 is number 2,999, 8 is number 3,000, and 10 comes after the limit. The
+   * 6 is number 9,999, 8 is number 10,000, and 10 comes after the limit. The
    * direct children do not count, so the kept child 4 does not change the
    * result. The search below the kept child 8 starts to count again, so it
    * finds 12.
@@ -302,13 +319,14 @@ object TreeTest extends Properties {
     val eight = Tree(8, predef.Identity(LazyList(Tree(1, predef.Identity(LazyList(leaf(12)))))))
     val children = LazyList(
       Tree(1, predef.Identity(LazyList.fromList(List.fill(1000)(leaf(2)))))
-    , Tree(1, predef.Identity(LazyList.fromList(List.fill(1998)(leaf(2))) ++ LazyList(leaf(6))))
+    , Tree(1, predef.Identity(LazyList.fromList(List.fill(8998)(leaf(2))) ++ LazyList(leaf(6))))
     , Tree(1, predef.Identity(LazyList(eight, leaf(10))))
     , leaf(4)
     )
-    val kept = TTree.fromTree(2, 5000, Tree.filterChildren(Tree(0, predef.Identity(children)))(evenFilter)).children
+    val kept = allChildren(Tree.filterChildren(Tree(0, predef.Identity(children)))(evenFilter))
+      .map(TTree.fromTree(1, 10, _))
     Result.all(List(
-      kept.length ==== 3001
+      kept.length ==== 10001
     , kept.take(2) ==== List(TTree(4, List()), TTree(2, List()))
     , kept.takeRight(2) ==== List(TTree(6, List()), TTree(8, List(TTree(12, List()))))
     ))
@@ -317,12 +335,12 @@ object TreeTest extends Properties {
   /**
    * The rejected children never run the property, so they do not count for the
    * limit. When they counted, a filtered list with many rejected shrinks could
-   * stop at a list that was about 30 times longer. Here, 4,000 children that
-   * fail the filter and 4,000 discarded children come before 6.
+   * stop at a list that was about 30 times longer. Here, 12,000 children
+   * that fail the filter or 12,000 discarded children come before 6.
    */
   def testFilterChildrenSearchLimitSkipsRejected: Result = {
     def check(name: String, rejected: Int): Result = {
-      val searched = LazyList.fromList(List.fill(4000)(leaf(rejected))) ++ LazyList(leaf(6))
+      val searched = LazyList.fromList(List.fill(12000)(leaf(rejected))) ++ LazyList(leaf(6))
       val tree = Tree(0, predef.Identity(LazyList(Tree(1, predef.Identity(searched)))))
       (TTree.fromTree(1, 10, Tree.filterChildren(tree)(evenFilter)) ==== TTree(0, List(TTree(6, List()))))
         .log(name)
@@ -335,10 +353,10 @@ object TreeTest extends Properties {
 
   /** The child after the limit throws when it is computed. */
   def testFilterChildrenSearchLimitIsLazy: Result = {
-    val searched = LazyList.fromList(List.fill(3000)(leaf(2))) ++
+    val searched = LazyList.fromList(List.fill(10000)(leaf(2))) ++
       LazyList.cons[Tree[Int]](throw new IllegalStateException("a child after the limit was computed"), LazyList.nil)
     val tree = Tree(0, predef.Identity(LazyList(Tree(1, predef.Identity(searched)))))
-    TTree.fromTree(1, 5000, Tree.filterChildren(tree)(evenFilter)).children.length ==== 3000
+    allChildren(Tree.filterChildren(tree)(evenFilter)).length ==== 10000
   }
 
   /**
