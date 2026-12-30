@@ -17,6 +17,8 @@ object TreeTest extends Properties {
     , example("zipAll is stack safe", testZipAllStackSafe)
     , example("zipAllWithRemovals shrinks the elements also after a removal", testZipAllWithRemovals)
     , property("zipAllWithRemovals matches a strict reference", testZipAllWithRemovalsMatchesReference)
+    , property("zipAllWithRemovals removes elements first when there are more than 10", testZipAllWithRemovalsLongMatchesReference)
+    , example("zipAllWithRemovals does not read the elements of a long list before the removals", testZipAllWithRemovalsLongIsLazy)
     , example("zipAllWithRemovals does not read an element or remove elements before it is needed", testZipAllWithRemovalsIsLazy)
     , example("zipAllWithRemovals is stack safe", testZipAllWithRemovalsStackSafe)
     , example("filterChildren keeps, replaces and removes children by the filter", testFilterChildren)
@@ -120,15 +122,26 @@ object TreeTest extends Properties {
       )
   }
 
-  /** The strict definition of `zipAllWithRemovals`, down to `depth` levels. */
+  /**
+   * The strict definition of `zipAllWithRemovals`, down to `depth` levels. A
+   * list with more than 10 elements removes elements first.
+   */
   def zipAllWithRemovalsReference[A](depth: Int, ts: List[TTree[A]]): TTree[List[A]] =
+    zipAllReference(depth, ts, removalsFirst = ts.length > 10)
+
+  /** After an element shrink, the element shrinks come first for each length. */
+  def zipAllReference[A](depth: Int, ts: List[TTree[A]], removalsFirst: Boolean): TTree[List[A]] =
     TTree(
       ts.map(_.value)
     , if (depth <= 0)
         List()
-      else
-        (ts.zipWithIndex.flatMap { case (t, i) => t.children.map(ts.updated(i, _)) } ++ Shrink.list(ts))
-          .map(zipAllWithRemovalsReference(depth - 1, _))
+      else {
+        val elementShrinks = ts.zipWithIndex
+          .flatMap { case (t, i) => t.children.map(ts.updated(i, _)) }
+          .map(zipAllReference(depth - 1, _, removalsFirst = false))
+        val removals = Shrink.list(ts).map(zipAllWithRemovalsReference(depth - 1, _))
+        if (removalsFirst) removals ++ elementShrinks else elementShrinks ++ removals
+      }
     )
 
   def testZipAllWithRemovalsMatchesReference: Property =
@@ -137,6 +150,28 @@ object TreeTest extends Properties {
     } yield
       TTree.fromTree(3, Int.MaxValue, Tree.zipAllWithRemovals(ts.map(_.toTree).toVector)) ====
         zipAllWithRemovalsReference(3, ts)
+
+  /** The lengths are on both sides of the limit of 10 elements. */
+  def testZipAllWithRemovalsLongMatchesReference: Property =
+    for {
+      ts <- genTTree(1).list(Range.constant(9, 13)).forAll
+    } yield
+      TTree.fromTree(2, Int.MaxValue, Tree.zipAllWithRemovals(ts.map(_.toTree).toVector)) ====
+        zipAllWithRemovalsReference(2, ts)
+
+  /** The elements throw when their children are read, and the removals come before them. */
+  def testZipAllWithRemovalsLongIsLazy: Result = {
+    val removals = Shrink.list(List.range(0, 11))
+    Tree.zipAllWithRemovals(Vector.tabulate(11)(unreadable(_))).children.value match {
+      case LazyList.Cons(h, _) =>
+        Result.all(List(
+          h().value ==== List()
+        , Tree.zipAllWithRemovals(Vector.tabulate(11)(leaf(_))).children.value.toList(Int.MaxValue).map(_.value) ==== removals
+        ))
+      case LazyList.Nil() =>
+        Result.failure.log("no children")
+    }
+  }
 
   /**
    * Reading the first shrink must not read the children of the next element.

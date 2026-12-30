@@ -108,31 +108,64 @@ object Tree extends TreeImplicits2 {
     Tree(ts.iterator.map(_.value).toList, Identity(zipAllChildren(ts, 0, zipAll[A])))
 
   /**
+   * The largest number of elements for which [[zipAllWithRemovals]] shrinks
+   * the elements before it removes elements.
+   *
+   * It is a rule of thumb. For lists of integers, the values 10, 20, 30 and 50
+   * all gave small elements for a property that fails for 2 equal elements.
+   * The larger values usually ran the property more often, and with 50 some
+   * long filtered lists reached the default limit of 1000 shrinks.
+   */
+  private val MaxLengthForElementsFirst: Int =
+    10
+
+  /**
    * Like [[zipAll]], but the children also include the lists with elements
    * removed, in the order of `Shrink.list`. `Gen.list` uses it.
    *
    * A removal removes the trees of the elements, and the trees that stay give
    * the children of the new list. So the elements of a list can still shrink
    * after a removal (issue #374). `interleave` of Haskell Hedgehog does the
-   * same, but it puts the removals first.
+   * same, but it always puts the removals first.
    *
-   * Here, the element shrinks come first. If the removals came first, a
-   * property that fails for 2 equal elements would stop at 2 large ones: the
-   * removals leave only these 2, and then neither can shrink without the
-   * other. And when the smallest list is long, the shrinker would try all the
-   * removals again after each element shrink.
+   * Here, the order depends on the number of elements, because each fixed
+   * order is bad for some lists:
    *
-   * The removals are computed only after the shrinker has read all the element
-   * shrinks.
+   *  - More than [[MaxLengthForElementsFirst]] elements: the removals come
+   *    first. If the element shrinks came first, a long list could use all the
+   *    shrinks of the shrink limit before the first removal.
+   *  - Fewer elements: the element shrinks come first. If the removals came
+   *    first, a property that fails for 2 equal elements would stop at 2 large
+   *    ones: the removals leave only these 2, and then neither can shrink
+   *    without the other.
+   *  - After an element shrink, for each length: the element shrinks come
+   *    first. If the removals came first, the shrinker would try all of them
+   *    again after each element shrink. That is slow when the smallest list is
+   *    long.
+   *
+   * The second part of the children is computed only after the shrinker has
+   * read all of the first part.
    */
   private[hedgehog] def zipAllWithRemovals[A](ts: Vector[Tree[A]]): Tree[List[A]] =
+    if (ts.length > MaxLengthForElementsFirst)
+      Tree(
+        ts.iterator.map(_.value).toList
+      , Identity(append(removals(ts), () => elementShrinks(ts)))
+      )
+    else
+      zipAllElementsFirst(ts)
+
+  private def zipAllElementsFirst[A](ts: Vector[Tree[A]]): Tree[List[A]] =
     Tree(
       ts.iterator.map(_.value).toList
-    , Identity(append(
-        zipAllChildren(ts, 0, zipAllWithRemovals[A])
-      , () => Shrink.listLazy(ts.toList).map(kept => zipAllWithRemovals(kept.toVector))
-      ))
+    , Identity(append(elementShrinks(ts), () => removals(ts)))
     )
+
+  private def elementShrinks[A](ts: Vector[Tree[A]]): LazyList[Tree[List[A]]] =
+    zipAllChildren(ts, 0, zipAllElementsFirst[A])
+
+  private def removals[A](ts: Vector[Tree[A]]): LazyList[Tree[List[A]]] =
+    Shrink.listLazy(ts.toList).map(kept => zipAllWithRemovals(kept.toVector))
 
   /**
    * The children that shrink one of the trees in `ts`, starting with the tree

@@ -13,9 +13,10 @@ trait GenTOps extends MonadGenOps[Gen] {
   /**
    * Generates a list using a 'Range' to determine the length.
    *
-   * The list shrinks its elements first, and then removes elements. The
-   * elements that stay can still shrink after a removal. No shrink is shorter
-   * than the lower bound of the range.
+   * The list shrinks by removing elements and by shrinking its elements. The
+   * elements that stay can still shrink after a removal. A long list removes
+   * elements first, and a short list shrinks its elements first. No shrink is
+   * shorter than the lower bound of the range.
    */
   override def list[A](gen: GenT[A], range: Range[Int])(implicit F: Monad[GenT], G: MonadGen[GenT]): GenT[List[A]] =
     sized(size =>
