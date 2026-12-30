@@ -162,18 +162,23 @@ object Tree extends TreeImplicits2 {
 
   /**
    * The largest number of children of the replaced children that
-   * [[filterChildren]] searches for one tree.
+   * [[filterChildren]] keeps for one tree.
    *
    * Each rejected shrink of a list has about as many shrinks as the list. So
    * without a limit, the number of property runs could grow with the square of
    * the number of shrinks of the list (issue #380).
    *
+   * Only the kept children count, because only they can run the property. When
+   * the rejected children counted too, the search could stop before it reached
+   * the shrinks that make a filtered list shorter, and the counterexample could
+   * be about 30 times longer.
+   *
    * It is a rule of thumb. With a lower limit, the property runs less often, but
    * the shrinking can stop at a larger counterexample. For filtered lists of
-   * integers, 10000 ran the property 2 to 3 times more often than 3000, and the
-   * counterexamples were at most slightly smaller.
+   * integers, 10000 ran the property up to about 3 times more often than 3000,
+   * and the mean length of the counterexamples was at most 12% smaller.
    */
-  private val MaxReplacementCandidates: Int =
+  private val MaxReplacements: Int =
     3000
 
   /**
@@ -189,9 +194,10 @@ object Tree extends TreeImplicits2 {
    * of all levels is too slow even when the integer shrink trees do not
    * overlap.
    *
-   * For each tree, it searches at most [[MaxReplacementCandidates]] children of
-   * the replaced children, and removes the rest. The children of the tree
-   * itself do not count.
+   * For each tree, it keeps at most [[MaxReplacements]] children of the replaced
+   * children, and removes the rest. The children of the tree itself do not
+   * count, and the children of the replaced children that are not kept do not
+   * count either.
    *
    * The kept children come first, in their order. After them come the kept
    * children of the replaced children, in the order of the replaced children.
@@ -235,7 +241,7 @@ object Tree extends TreeImplicits2 {
     def loop(current: LazyList[Tree[A]], replacedTrees: List[() => Tree[A]]): LazyList[Tree[A]] =
       current match {
         case LazyList.Nil() =>
-          keptChildren(LazyList.nil, replacedTrees.reverse, MaxReplacementCandidates, f)
+          keptChildren(LazyList.nil, replacedTrees.reverse, MaxReplacements, f)
         case LazyList.Cons(h, t) =>
           val tree = h()
           f(tree.value) match {
@@ -256,8 +262,9 @@ object Tree extends TreeImplicits2 {
    * replaced again: a tree that is not kept is removed. The loop is stack safe
    * like the loop in `filterForest`.
    *
-   * It runs `f` on at most `limit` trees. It does not compute the trees after
-   * them.
+   * It keeps at most `limit` trees. The trees that are not kept do not count, so
+   * it can run `f` on more than `limit` trees. It does not compute the trees
+   * after the last one that it keeps for the limit.
    */
   private def keptChildren[A](
       trees: LazyList[Tree[A]]
@@ -284,7 +291,7 @@ object Tree extends TreeImplicits2 {
               case ChildFilter.Keep =>
                 LazyList.Cons(() => filterChildren(tree)(f), () => keptChildren(t(), rest, left - 1, f))
               case ChildFilter.Replace | ChildFilter.Remove =>
-                loop(t(), rest, left - 1)
+                loop(t(), rest, left)
             }
         }
     loop(trees, replaced, limit)
