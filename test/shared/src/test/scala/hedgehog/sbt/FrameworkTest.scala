@@ -22,7 +22,10 @@ object FrameworkTest extends Properties {
     , example("a TestWildcardSelector runs the properties whose name contains the text", testTestWildcardSelector)
     , example("a TestSelector and a TestWildcardSelector run the properties that either selects", testTestSelectorAndWildcard)
     , example("a TestSelector next to a SuiteSelector runs every property", testTestSelectorAndSuiteSelector)
-    , example("a selector that matches no property runs nothing and logs a warning", testSelectorWithoutMatch)
+    , example("selectors that match no property run nothing and log a warning each", testSelectorWithoutMatch)
+    , example("a selector that matches no property logs a warning also when another selector matches", testSelectorsWithOneMatch)
+    , example("a TestSelector for a suite without properties logs a warning", testTestSelectorForEmptySuite)
+    , example("a selector that matches no property logs no warning next to a SuiteSelector", testNoMatchAndSuiteSelector)
     , example("a SuiteSelector for a suite without properties logs no warning", testEmptySuite)
     , example("a task evaluates the tests of the suite once", testEvaluatesTestsOnce)
     , example("the event of a failed property has the report and the seed in its message", testRunFailed)
@@ -119,8 +122,33 @@ object FrameworkTest extends Properties {
     Result.all(List(
       outcome.names ==== Nil
     , outcome.warnings ==== List(
-        s"No property in ${className(Fixture)} matches TestSelector(three), TestWildcardSelector(four)"
+        s"No property in ${className(Fixture)} matches TestSelector(three)"
+      , s"No property in ${className(Fixture)} matches TestWildcardSelector(four)"
       )
+    ))
+  }
+
+  def testSelectorsWithOneMatch: Result = {
+    val outcome = run(Fixture, List(new sbtt.TestSelector("one"), new sbtt.TestSelector("tow")))
+    Result.all(List(
+      outcome.names ==== List("one")
+    , outcome.warnings ==== List(s"No property in ${className(Fixture)} matches TestSelector(tow)")
+    ))
+  }
+
+  def testTestSelectorForEmptySuite: Result = {
+    val outcome = run(EmptyFixture, List(new sbtt.TestSelector("one")))
+    Result.all(List(
+      outcome.names ==== Nil
+    , outcome.warnings ==== List(s"No property in ${className(EmptyFixture)} matches TestSelector(one)")
+    ))
+  }
+
+  def testNoMatchAndSuiteSelector: Result = {
+    val outcome = run(Fixture, List(new sbtt.TestSelector("three"), new sbtt.SuiteSelector))
+    Result.all(List(
+      outcome.names ==== List("one", "two", "twenty two")
+    , outcome.warnings ==== Nil
     ))
   }
 
