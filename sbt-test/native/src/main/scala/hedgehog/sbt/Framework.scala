@@ -103,12 +103,19 @@ class Task(
       } else {
         Reflect.lookupInstantiatableClass(taskDef().fullyQualifiedName(), testClassLoader).get.newInstance().asInstanceOf[Properties]
       }
-    properties.tests.foreach(t => {
+    val allTests = properties.tests
+    val selectors = taskDef().selectors().toList
+    val tests = FrameworkSupport.selectTests(allTests, selectors)
+    if (tests.isEmpty && allTests.nonEmpty)
+      loggers.foreach(logger => logger.warn(FrameworkSupport.renderNoMatch(taskDef().fullyQualifiedName(), selectors)))
+    else
+      ()
+    tests.foreach(t => {
       val startTime = System.currentTimeMillis
       val report = Property.check(t.withConfig(config), t.result, seed)
       val endTime = System.currentTimeMillis
       loggers.foreach(logger => logger.info(Test.renderReport(taskDef().fullyQualifiedName(), t, report, logger.ansiCodesSupported())))
-      eventHandler.handle(Event.fromReport(taskDef(), new sbtt.TestSelector(t.name), report, endTime - startTime))
+      eventHandler.handle(Event.fromReport(taskDef(), new sbtt.TestSelector(t.name), report, endTime - startTime, seedSource))
     })
   }
 }
@@ -138,45 +145,38 @@ case class Event(
 
 object Event {
 
-  def fromReport(taskDef: sbtt.TaskDef, selector: sbtt.Selector, report: Report, duration: Long): Event = {
-    val (status, maybeThrowable) = report.status match {
-      case Failed(_, log) =>
-        val e = new MessageOnlyException(log.map(Test.renderLog).mkString("\n"))
-        e.setStackTrace(sourceLocationStackTrace(taskDef, selector, log))
-        (sbtt.Status.Failure, Some[Throwable](e))
-      case GaveUp =>
-        (sbtt.Status.Error, None)
-      case OK =>
-        (sbtt.Status.Success, None)
-    }
-    Event(taskDef.fullyQualifiedName(), taskDef.fingerprint(), selector, status, maybeThrowable, duration)
-  }
+  /** The message of the throwable has no seed line. Use the overload with a `SeedSource` to add it. */
+  def fromReport(taskDef: sbtt.TaskDef, selector: sbtt.Selector, report: Report, duration: Long): Event =
+    fromReport(taskDef, selector, report, duration, None)
 
-  /**
-    * One frame per source location captured at a failing assertion, so an IDE can jump
-    * straight to it. The array is set even when it is empty, so that a failure without
-    * any captured location does not fall back to the meaningless frames from in here.
-    */
-  private def sourceLocationStackTrace(
+  def fromReport(
       taskDef: sbtt.TaskDef
     , selector: sbtt.Selector
-    , log: List[Log]
-    ): Array[StackTraceElement] = {
-    val methodName =
-      selector match {
-        case ts: sbtt.TestSelector =>
-          ts.testName()
-        case _ =>
-          "<unknown>"
-      }
-    log.collect { case SourceLocation(pos) =>
-      new StackTraceElement(taskDef.fullyQualifiedName(), methodName, pos.fileName, pos.line)
-    }.toArray
+    , report: Report
+    , duration: Long
+    , seedSource: SeedSource
+    ): Event =
+    fromReport(taskDef, selector, report, duration, Some(seedSource))
+
+  private def fromReport(
+      taskDef: sbtt.TaskDef
+    , selector: sbtt.Selector
+    , report: Report
+    , duration: Long
+    , seedSource: Option[SeedSource]
+    ): Event = {
+    val status = report.status match {
+      case Failed(_, _) => sbtt.Status.Failure
+      case GaveUp => sbtt.Status.Error
+      case OK => sbtt.Status.Success
+    }
+    val maybeThrowable = FrameworkSupport.throwable(taskDef.fullyQualifiedName(), selector, report, seedSource)
+    Event(taskDef.fullyQualifiedName(), taskDef.fingerprint(), selector, status, maybeThrowable, duration)
   }
 }
 
 /**
-  * This exception carries the rendered failure message, plus a stack trace synthesised from
+  * This exception carries the rendered report of a property which did not pass, plus a stack trace synthesised from
   * the source locations captured at the failing assertions - at most one frame per failure,
   * and none at all when no location was captured.
   *
