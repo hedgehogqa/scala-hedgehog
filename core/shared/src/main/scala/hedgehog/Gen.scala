@@ -311,6 +311,10 @@ trait MonadGenOps[M[_]] {
    *    `for` is a `filter` too.
    *
    * The search goes only one level below a shrink that fails the predicate.
+   * For each value that the shrinker reaches, it also keeps at most 3000 of the
+   * shrinks that replace the others. A long list can have many more of them, and
+   * keeping all of them could run the property hundreds of thousands of times.
+   *
    * So the shrinking can stop before it reaches the smallest counterexample.
    * This can occur when few values satisfy the predicate, for lists, and for
    * generators that use `flatMap`. To avoid it, generate only values that
@@ -331,9 +335,9 @@ trait MonadGenOps[M[_]] {
    * `collect`. To avoid this, join the conditions in one predicate.
    *
    * On a long list, one filter that rejects many shrinks can also make the
-   * property run many more times while it shrinks, up to about the square of
-   * the number of shrinks. To limit the length of a list, use its
-   * [[hedgehog.Range]] instead of `filter`.
+   * property run many more times while it shrinks, up to 3000 more times for
+   * each value that the shrinker reaches. To limit the length of a list, use
+   * its [[hedgehog.Range]] instead of `filter`.
    */
   @nowarn("msg=is never used")
   def filter[A](gen: M[A])(p: A => Boolean)(implicit F: Monad[M], G: MonadGen[M]): M[A] =

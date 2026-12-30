@@ -688,7 +688,7 @@ object GenTest extends Properties {
 
   /**
    * Each rejected shrink of a list has about as many shrinks as the list. When
-   * `filter` searched all of them, the first generator ran the property more
+   * `filter` kept all that passed, the first generator ran the property more
    * than 6,000 times for seed 7, and the second one more than 400,000 times
    * for seed 1.
    */
@@ -699,7 +699,7 @@ object GenTest extends Properties {
       .filter(xs => total(xs) % 2 == 0)
     Result.all(
       (1L to 10L).toList.map { seed =>
-        checkPropertyRuns(small, seed, 2000)(_.sum < 5000).log(s"small elements, seed: $seed")
+        checkPropertyRuns(small, seed, 5000)(_.sum < 5000).log(s"small elements, seed: $seed")
       } ++ (1L to 3L).toList.map { seed =>
         checkPropertyRuns(large, seed, 10000)(total(_) < (1L << 33)).log(s"large elements, seed: $seed")
       }
