@@ -101,12 +101,10 @@ class Task(
       }
     val allTests = properties.tests
     val selectors = taskDef.selectors().toList
-    val tests = FrameworkSupport.selectTests(allTests, selectors)
-    if (tests.isEmpty && allTests.nonEmpty)
-      loggers.foreach(logger => logger.warn(FrameworkSupport.renderNoMatch(taskDef.fullyQualifiedName(), selectors)))
-    else
-      ()
-    tests.foreach(t => {
+    FrameworkSupport.selectorsWithoutMatch(allTests, selectors).foreach(selector =>
+      loggers.foreach(logger => logger.warn(FrameworkSupport.renderNoMatch(taskDef.fullyQualifiedName(), selector)))
+    )
+    FrameworkSupport.selectTests(allTests, selectors).foreach(t => {
       val startTime = System.currentTimeMillis
       val report = Property.check(t.withConfig(config), t.result, seed)
       val endTime = System.currentTimeMillis

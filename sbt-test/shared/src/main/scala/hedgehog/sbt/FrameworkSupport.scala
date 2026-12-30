@@ -15,12 +15,26 @@ private[sbt] object FrameworkSupport {
     * part of a suite. Otherwise all tests run: sbt sends a `SuiteSelector` for a whole suite, the
     * selectors can be empty, and Hedgehog has no nested suites for the nested selectors to select.
     */
-  def selectTests(tests: List[Test], selectors: List[sbtt.Selector]): List[Test] = {
-    val predicates = selectors.map(testNamePredicate)
-    if (predicates.isEmpty || predicates.exists(_.isEmpty))
-      tests
+  def selectTests(tests: List[Test], selectors: List[sbtt.Selector]): List[Test] =
+    testNamePredicates(selectors).fold(tests)(predicates =>
+      tests.filter(t => predicates.exists { case (_, matches) => matches(t.name) })
+    )
+
+  /** The selectors that match no test. Empty when the selectors do not limit the tests. */
+  def selectorsWithoutMatch(tests: List[Test], selectors: List[sbtt.Selector]): List[sbtt.Selector] =
+    testNamePredicates(selectors).getOrElse(Nil).collect {
+      case (selector, matches) if !tests.exists(t => matches(t.name)) => selector
+    }
+
+  /** Each selector with its predicate, or `None` when the selectors do not limit the tests. */
+  private def testNamePredicates(
+      selectors: List[sbtt.Selector]
+    ): Option[List[(sbtt.Selector, String => Boolean)]] = {
+    val predicates = selectors.flatMap(s => testNamePredicate(s).map(s -> _).toList)
+    if (predicates.isEmpty || predicates.length < selectors.length)
+      None
     else
-      tests.filter(t => predicates.flatten.exists(matches => matches(t.name)))
+      Some(predicates)
   }
 
   /** `None` when the selector does not select single tests. */
@@ -34,13 +48,14 @@ private[sbt] object FrameworkSupport {
         None
     }
 
-  def renderNoMatch(className: String, selectors: List[sbtt.Selector]): String =
-    s"No property in $className matches ${selectors.mkString(", ")}"
+  def renderNoMatch(className: String, selector: sbtt.Selector): String =
+    s"No property in $className matches $selector"
 
   /**
     * The exception for the event of a property which did not pass. Its message is the same report as
-    * in the log, and then the seed line, so that a JUnit XML report or an IDE shows everything that
-    * is needed to reproduce the failure.
+    * in the log, and then the seed line, so that a JUnit XML report or an IDE shows both. On the JVM
+    * and Scala Native, `HEDGEHOG_SEED` with this seed reproduces the failure. It has no effect on
+    * Scala.js, see https://github.com/hedgehogqa/scala-hedgehog/issues/377
     */
   def throwable(
       className: String
