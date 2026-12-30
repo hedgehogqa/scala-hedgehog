@@ -29,7 +29,7 @@ trait MonadGenT[M[_]] {
    * It runs `p` on each shrink when the shrinker reads it: a shrink that fails
    * `p` is replaced by its own direct shrinks that pass `p`, and a discarded
    * shrink is removed. It does not search more than one level below a shrink
-   * that fails `p`, and it keeps at most 3000 of these direct shrinks for each
+   * that fails `p`, and it keeps at most 10000 of these direct shrinks for each
    * value that the shrinker reaches. The shrinks that pass `p` come before the
    * shrinks that replace the others.
    */

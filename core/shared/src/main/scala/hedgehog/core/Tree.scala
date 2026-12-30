@@ -174,12 +174,16 @@ object Tree extends TreeImplicits2 {
    * be about 30 times longer.
    *
    * It is a rule of thumb. With a lower limit, the property runs less often, but
-   * the shrinking can stop at a larger counterexample. For filtered lists of
-   * integers, 10000 ran the property up to about 3 times more often than 3000,
-   * and the mean length of the counterexamples was at most 12% smaller.
+   * the shrinking can stop at a larger counterexample. The replacements that
+   * come first can use up the limit before the search reaches the shrinks that
+   * make a list shorter. With 3000, a filter on both the length and the sum of a
+   * list could stop at 69 elements instead of 12. For the filtered lists of
+   * integers that were measured, 10000 ran the property up to about 3 times
+   * more often than 3000, and the counterexamples had the same mean length as
+   * without a limit.
    */
   private val MaxReplacements: Int =
-    3000
+    10000
 
   /**
    * Filters the descendants of `tree` with `f`. The root stays, so the caller
