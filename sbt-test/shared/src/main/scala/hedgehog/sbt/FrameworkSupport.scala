@@ -11,8 +11,9 @@ private[sbt] object FrameworkSupport {
     * The tests to run for the selectors of a `TaskDef`, in the order of the suite.
     *
     * The selectors only limit the tests when each of them selects single tests, that is, when each
-    * is a `TestSelector` or a `TestWildcardSelector`. A client such as Bloop sends these to run a
-    * part of a suite. Otherwise all tests run: sbt sends a `SuiteSelector` for a whole suite, the
+    * is a `TestSelector` or a `TestWildcardSelector`. A client such as Bloop sends a `TestSelector`
+    * for each test to run. `TestWildcardSelector` is supported because the `sbt.testing` interface
+    * defines it. Otherwise all tests run: sbt sends a `SuiteSelector` for a whole suite, the
     * selectors can be empty, and Hedgehog has no nested suites for the nested selectors to select.
     */
   def selectTests(tests: List[Test], selectors: List[sbtt.Selector]): List[Test] =
