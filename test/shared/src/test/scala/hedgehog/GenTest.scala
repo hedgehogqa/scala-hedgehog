@@ -58,6 +58,17 @@ object GenTest extends Properties {
     , example("bytes is stack safe", testBytesStackSafe)
     , property("list matches replicateM", testListMatchesReplicateM).withTests(200)
     , example("list shrinking of a large list", testListShrinkLarge)
+    , property("list generates the same values as a random length and replicateM", testListRootMatchesReplicateM)
+    , property("a short list shrinks the elements first, then removes elements and then shrinks all elements together", testListDirectShrinks)
+    , property("list never shrinks below the lower bound of the range", testListKeepsLowerBound)
+    , property("list has all its shrinks at each level", testListShrinksAtEachLevel)
+    , property("string still shrinks the characters after a removal", testStringShrinksAfterRemoval)
+    , property("bytes still shrinks the bytes after a removal", testBytesShrinksAfterRemoval)
+    , example("a filtered list shrinks the elements after a removal", testFilteredListShrinksAfterRemoval)
+    , example("a long filtered list does not use all the shrinks before it removes elements", testLongFilteredListShrinks)
+    , example("a list with duplicates shrinks to 2 equal elements that are small", testListDuplicatesShrink)
+    , example("many equal elements shrink together", testListEqualElementsShrinkTogether)
+    , example("equal elements with a lower limit shrink together to that limit", testListEqualElementsShrinkToLimit)
     )
 
   def testLong: Property = {
@@ -389,19 +400,18 @@ object GenTest extends Properties {
     }
 
   /**
-   * A list that `Gen.list` makes by a removal has only more removals as
-   * shrinks, so its elements cannot shrink any more. When an element shrink
-   * makes two elements equal, the list fails the predicate. `filter` must try
-   * the other element shrinks before the removals below that list. When it
-   * tried the removals first, these seeds gave `List(140, 41)`,
+   * When an element shrink makes two elements equal, the list fails the
+   * predicate. `filter` must try the other element shrinks before the removals
+   * below that list. When it tried the removals first, and the elements could
+   * not shrink any more after a removal (issue #374), these seeds gave `List(140, 41)`,
    * `List(0, 136, 91)` and `List(142, 211, 159, 214)`.
    */
   def testFilterShrinksListElements: Result = {
     val genDistinct = genFilterBase.list(Range.linear(0, 30)).filter(l => l.distinct.length == l.length)
     Result.all(List(
-      (48L, 2, List(2, 3))
-    , (5L, 3, List(1, 2, 3))
-    , (1L, 4, List(2, 3, 4, 5))
+      (48L, 2, List(0, 1))
+    , (5L, 3, List(0, 1, 2))
+    , (1L, 4, List(0, 1, 2, 3))
     ).map { case (seed, length, expected) =>
       val report = Property.report(
         PropertyConfig.default
@@ -1176,5 +1186,204 @@ object GenTest extends Properties {
     val start = t.value._2.map(_.length).getOrElse(0)
     Result.assert(start > 10000).log("start: " + start) and
       shrink(t).value._2.map(_.length) ==== Some(1000)
+  }
+
+  /** The values for a seed must not change: first the length, then the elements in order. */
+  def testListRootMatchesReplicateM: Property =
+    for {
+      seed <- genSeed.forAll
+      size <- Gen.int(Range.linear(1, Size.max)).forAll
+    } yield {
+      val range = Range.linear(0, 10)
+      val expected = Gen.integral_(range, _.toInt).flatMap(k => predef.replicateM[GenT, Int](k, genFilterBase))
+      genFilterBase.list(range).run(Size(size), seed).value ==== expected.run(Size(size), seed).value
+    }
+
+  /**
+   * The values of the direct shrinks that `Gen.list` must give for `xs`, when
+   * the elements shrink towards 0 and there are at most 10 of them: each
+   * element shrink, then each removal, and then each joint shrink.
+   */
+  def expectedListShrinks(xs: List[Int]): List[List[Int]] =
+    xs.zipWithIndex.flatMap { case (x, i) => Shrink.towards(0, x).map(xs.updated(i, _)) } ++ Shrink.list(xs) ++ expectedJointShrinks(xs)
+
+  /** All the elements take their shrink with the same number, while at least 2 of them have one. */
+  def expectedJointShrinks(xs: List[Int]): List[List[Int]] = {
+    val shrinks = xs.map(x => (x, Shrink.towards(0, x)))
+    List.range(0, 32)
+      .filter(i => shrinks.count { case (_, ys) => ys.length > i } >= 2)
+      .map(i => shrinks.map { case (x, ys) => ys.lift(i).getOrElse(x) })
+  }
+
+  def directShrinks[A](tree: Tree[(Seed, Option[A])]): List[Tree[(Seed, Option[A])]] =
+    tree.children.value.toList(Int.MaxValue)
+
+  def valueOf[A](tree: Tree[(Seed, Option[A])]): Option[A] =
+    tree.value match {
+      case (_, value) => value
+    }
+
+  def testListDirectShrinks: Property =
+    for {
+      seed <- genSeed.forAll
+    } yield {
+      val tree = genFilterBase.list(Range.linear(0, 10)).run(Size(Size.max), seed)
+      directShrinks(tree).map(valueOf(_)) ==== valueOf(tree).toList.flatMap(expectedListShrinks).map(Some(_))
+    }
+
+  /** The shrinker never reads below a discard, so only the shrinks that it can reach count. */
+  def testListKeepsLowerBound: Property =
+    for {
+      seed <- genSeed.forAll
+    } yield {
+      val tree = Gen.int(Range.linear(0, 5)).list(Range.constant(3, 5)).run(Size(Size.max), seed)
+      val reachable = TTree.fromTree(3, Int.MaxValue, removeDiscards(tree))
+      Result.all(shrinkValues(reachable).map { case (_, value) =>
+        Result.assert(value.exists(_.length >= 3)).log(s"shrink: $value")
+      })
+    }
+
+  /**
+   * A list from a removal has the same shrinks as a list that was generated
+   * with these elements. Before the fix for issue #374, it had only more
+   * removals, so its elements could not shrink any more.
+   */
+  def testListShrinksAtEachLevel: Property =
+    for {
+      seed <- genSeed.forAll
+    } yield {
+      def check(depth: Int, tree: Tree[(Seed, Option[List[Int]])]): List[Result] = {
+        val children = directShrinks(tree)
+        val result = children.map(valueOf(_)) ==== valueOf(tree).toList.flatMap(expectedListShrinks).map(Some(_))
+        result.log(s"shrinks of ${valueOf(tree).toString}") ::
+          (if (depth <= 0) List() else children.flatMap(check(depth - 1, _)))
+      }
+      /* The tree has many nodes, so a failure shows only the first one that is wrong. */
+      check(3, Gen.int(Range.linear(0, 6)).list(Range.linear(0, 4)).run(Size(Size.max), seed))
+        .find(!_.success)
+        .getOrElse(Result.success)
+    }
+
+  /**
+   * Each direct shrink of `tree` that is shorter than the root and is not
+   * `smallest` must have a shrink of its own length, which is an element
+   * shrink.
+   */
+  def checkElementShrinksAfterRemoval[A](tree: Tree[(Seed, Option[A])], length: A => Int, smallest: A => Boolean): Result = {
+    val rootLength = valueOf(tree).map(length)
+    Result.all(for {
+      child <- directShrinks(tree)
+      a <- valueOf(child).toList
+      if rootLength.exists(length(a) < _) && !smallest(a)
+    } yield
+      Result.assert(directShrinks(child).flatMap(valueOf(_).toList).exists(length(_) == length(a)))
+        .log(s"no element shrinks after a removal: ${a.toString}"))
+  }
+
+  def testStringShrinksAfterRemoval: Property =
+    for {
+      seed <- genSeed.forAll
+    } yield {
+      val tree = Gen.string(Gen.lower, Range.linear(0, 10)).run(Size(Size.max), seed)
+      checkElementShrinksAfterRemoval[String](tree, _.length, _.forall(_ == 'a'))
+    }
+
+  def testBytesShrinksAfterRemoval: Property =
+    for {
+      seed <- genSeed.forAll
+    } yield {
+      val tree = Gen.bytes(Range.linear(0, 10)).map(_.toList).run(Size(Size.max), seed)
+      checkElementShrinksAfterRemoval[List[Byte]](tree, _.length, _.forall(_ == 0))
+    }
+
+  /**
+   * The examples of issue #374. Many element shrinks fail these predicates, so
+   * the shrinker removes elements early. Before the fix, it then stopped at
+   * lists with large elements, with a sum of up to 1155.
+   */
+  def testFilteredListShrinksAfterRemoval: Result =
+    Result.all(
+      for {
+        divisor <- List(2, 3, 7)
+        seed <- (1L to 20L).toList
+      } yield {
+        val report = Property.report(
+          PropertyConfig.default
+        , None
+        , Seed.fromLong(seed)
+        , genFilterBase.list(Range.linear(0, 30)).filter(_.sum % divisor == 0).log("l").map(l => Result.assert(l.length < 4))
+        )
+        val result = report.status match {
+          case Failed(_, logs) =>
+            logs.headOption ==== Some(ForAll("l", List(0, 0, 0, 0).toString))
+          case GaveUp | OK =>
+            Result.failure.log(s"Expected a failure, but the status is ${report.status.toString}")
+        }
+        result.log(s"divisor: ${divisor.toString}, seed: ${seed.toString}")
+      }
+    )
+
+  /** Checks that the shrinking for `seed` ends at `expected`. */
+  def checkCounterexample(gen: Gen[List[Int]], seed: Long, expected: List[Int])(passes: List[Int] => Boolean): Result = {
+    val report = Property.report(
+      PropertyConfig.default
+    , None
+    , Seed.fromLong(seed)
+    , gen.log("l").map(l => Result.assert(passes(l)))
+    )
+    val result = report.status match {
+      case Failed(_, logs) =>
+        logs.headOption ==== Some(ForAll("l", expected.toString))
+      case GaveUp | OK =>
+        Result.failure.log(s"Expected a failure, but the status is ${report.status.toString}")
+    }
+    result.log(s"seed: ${seed.toString}")
+  }
+
+  /**
+   * A long list of large elements has many element shrinks. When they came
+   * before the removals, some of these seeds used all the 1000 shrinks of the
+   * default limit and stopped at a long list.
+   */
+  def testLongFilteredListShrinks: Result = {
+    val gen = Gen.int(Range.linear(0, Int.MaxValue))
+      .list(Range.linear(1, 1000))
+      .filter(l => l.map(_.toLong).sum % 2 == 0)
+    Result.all((1L to 50L).toList.map(checkCounterexample(gen, _, List(0, 0, 0, 0))(_.length < 4)))
+  }
+
+  /**
+   * 2 equal elements cannot shrink one at a time when they are the only
+   * elements, so all the elements must also shrink together. This is the
+   * example of the tutorial. The first list that fails for seed 8 is
+   * `List(-2, -2)`.
+   */
+  def testListDuplicatesShrink: Result = {
+    val gen = Gen.int(Range.linearFrom(0, -100, 100)).list(Range.linear(0, 100))
+    Result.all((1L to 20L).toList.map(checkCounterexample(gen, _, List(0, 0))(l => l.distinct.length == l.length)))
+  }
+
+  /**
+   * A long list removes elements first. That leaves too few spare elements for
+   * the equal ones to shrink one at a time.
+   */
+  def testListEqualElementsShrinkTogether: Result = {
+    val gen = Gen.int(Range.constant(0, 10)).list(Range.linear(0, 100))
+    Result.all(
+      for {
+        count <- List(6, 12)
+        seed <- (1L to 20L).toList
+      } yield checkCounterexample(gen, seed, List.fill(count)(0))(_.groupBy(identity).forall { case (_, equal) => equal.length < count })
+        .log(s"count: ${count.toString}")
+    )
+  }
+
+  /** The first shrink of each element, 0, passes. So the shrinker needs the later joint shrinks too. */
+  def testListEqualElementsShrinkToLimit: Result = {
+    val gen = genFilterBase.list(Range.linear(0, 100))
+    Result.all((1L to 20L).toList.map(checkCounterexample(gen, _, List(300, 300)) { l =>
+      val large = l.filter(_ >= 300)
+      large.distinct.length == large.length
+    }))
   }
 }

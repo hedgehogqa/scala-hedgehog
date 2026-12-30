@@ -105,9 +105,114 @@ object Tree extends TreeImplicits2 {
 
   /** Stack-safe `sequence` with `TreeApplicative`. */
   def zipAll[A](ts: Vector[Tree[A]]): Tree[List[A]] =
-    Tree(ts.iterator.map(_.value).toList, Identity(zipAllChildren(ts, 0)))
+    Tree(ts.iterator.map(_.value).toList, Identity(zipAllChildren(ts, 0, zipAll[A])))
 
-  private def zipAllChildren[A](ts: Vector[Tree[A]], from: Int): LazyList[Tree[List[A]]] = {
+  /**
+   * The largest number of elements for which [[zipAllWithRemovals]] shrinks
+   * the elements before it removes elements.
+   *
+   * It is a rule of thumb. For lists of integers, larger values usually ran
+   * the property more often, and with 50 some long filtered lists reached the
+   * default limit of 1000 shrinks. A larger value does not replace the joint
+   * shrinks: 20 equal elements in a list of up to 300 elements still stopped
+   * at large values with 30.
+   */
+  private val MaxLengthForElementsFirst: Int =
+    10
+
+  /**
+   * Like [[zipAll]], but the children also include the lists with elements
+   * removed, in the order of `Shrink.list`, and the lists in which all the
+   * elements shrink together. `Gen.list` uses it.
+   *
+   * A removal removes the trees of the elements, and the trees that stay give
+   * the children of the new list. So the elements of a list can still shrink
+   * after a removal (issue #374). `interleave` of Haskell Hedgehog does the
+   * same, but it always puts the removals first, and it has no joint shrinks.
+   *
+   * Here, the order depends on the number of elements, because each fixed
+   * order is bad for some lists:
+   *
+   *  - More than [[MaxLengthForElementsFirst]] elements: the removals come
+   *    first. If the element shrinks came first, a long list could use all the
+   *    shrinks of the shrink limit before the first removal.
+   *  - Fewer elements: the element shrinks come first. If the removals came
+   *    first, a property that fails for some equal elements would lose the
+   *    spare elements, which let the equal ones shrink one at a time.
+   *  - After an element shrink or a joint shrink, for each length: the element
+   *    shrinks come first. If the removals came first, the shrinker would try
+   *    all of them again after each element shrink. That is slow when the
+   *    smallest list is long.
+   *
+   * The joint shrinks always come last. They help when no element can shrink
+   * without the others, for example when the property needs equal elements and
+   * the list has no spare ones.
+   *
+   * Each part of the children is computed only after the shrinker has read all
+   * of the parts before it.
+   */
+  private[hedgehog] def zipAllWithRemovals[A](ts: Vector[Tree[A]]): Tree[List[A]] =
+    if (ts.length > MaxLengthForElementsFirst)
+      Tree(
+        ts.iterator.map(_.value).toList
+      , Identity(append(removals(ts), () => append(elementShrinks(ts), () => jointShrinks(ts))))
+      )
+    else
+      zipAllElementsFirst(ts)
+
+  private def zipAllElementsFirst[A](ts: Vector[Tree[A]]): Tree[List[A]] =
+    Tree(
+      ts.iterator.map(_.value).toList
+    , Identity(append(elementShrinks(ts), () => append(removals(ts), () => jointShrinks(ts))))
+    )
+
+  private def elementShrinks[A](ts: Vector[Tree[A]]): LazyList[Tree[List[A]]] =
+    zipAllChildren(ts, 0, zipAllElementsFirst[A])
+
+  private def removals[A](ts: Vector[Tree[A]]): LazyList[Tree[List[A]]] =
+    Shrink.listLazy(ts.toList).map(kept => zipAllWithRemovals(kept.toVector))
+
+  /**
+   * All the elements take their first shrink together, then all take their
+   * second shrink, and so on. An element that has no more shrinks keeps its
+   * value.
+   *
+   * It stops when fewer than 2 elements have a shrink left, because the child
+   * would then be the same as an element shrink. So there are never more joint
+   * shrinks than shrinks of one element, and they need no other limit.
+   */
+  private def jointShrinks[A](ts: Vector[Tree[A]]): LazyList[Tree[List[A]]] = {
+    def go(shrinks: Vector[LazyList[Tree[A]]]): LazyList[Tree[List[A]]] = {
+      val canShrink = shrinks.iterator.filter {
+        case LazyList.Cons(_, _) => true
+        case LazyList.Nil() => false
+      }
+      if (canShrink.take(2).length < 2)
+        LazyList.nil
+      else
+        LazyList.Cons(
+          () => zipAllElementsFirst(ts.zip(shrinks).map {
+            case (_, LazyList.Cons(h, _)) => h()
+            case (t, LazyList.Nil()) => t
+          })
+        , () => go(shrinks.map {
+            case LazyList.Cons(_, t) => t()
+            case LazyList.Nil() => LazyList.nil[Tree[A]]
+          })
+        )
+    }
+    go(ts.map(_.children.value))
+  }
+
+  /**
+   * The children that shrink one of the trees in `ts`, starting with the tree
+   * at `from`. `zip` makes the tree of each child.
+   */
+  private def zipAllChildren[A](
+      ts: Vector[Tree[A]]
+    , from: Int
+    , zip: Vector[Tree[A]] => Tree[List[A]]
+    ): LazyList[Tree[List[A]]] = {
     @tailrec
     def loop(i: Int): LazyList[Tree[List[A]]] =
       if (i >= ts.length)
@@ -117,17 +222,22 @@ object Tree extends TreeImplicits2 {
           case LazyList.Nil() =>
             loop(i + 1)
           case cs =>
-            zipAllReplace(ts, i, cs)
+            zipAllReplace(ts, i, cs, zip)
         }
     loop(from)
   }
 
-  private def zipAllReplace[A](ts: Vector[Tree[A]], i: Int, cs: LazyList[Tree[A]]): LazyList[Tree[List[A]]] =
+  private def zipAllReplace[A](
+      ts: Vector[Tree[A]]
+    , i: Int
+    , cs: LazyList[Tree[A]]
+    , zip: Vector[Tree[A]] => Tree[List[A]]
+    ): LazyList[Tree[List[A]]] =
     cs match {
       case LazyList.Nil() =>
-        zipAllChildren(ts, i + 1)
+        zipAllChildren(ts, i + 1, zip)
       case LazyList.Cons(h, t) =>
-        LazyList.Cons(() => zipAll(ts.updated(i, h())), () => zipAllReplace(ts, i, t()))
+        LazyList.Cons(() => zip(ts.updated(i, h())), () => zipAllReplace(ts, i, t(), zip))
     }
 
   /**
@@ -205,10 +315,11 @@ object Tree extends TreeImplicits2 {
    *
    * The kept children come first, in their order. After them come the kept
    * children of the replaced children, in the order of the replaced children.
-   * The order matters for `Gen.list`: a shrink that removes elements has only
-   * more removals as shrinks, so its elements cannot shrink any more. When an
-   * element shrink fails, the removals below it must not come before the other
-   * element shrinks, or the shrinking stops at a list with large elements.
+   * The order matters for a list in `StateT` (`MonadGenOps.list`): a shrink
+   * that removes elements has only more removals as shrinks, so its elements
+   * cannot shrink any more (issue #378). When an element shrink fails, the
+   * removals below it must not come before the other element shrinks, or the
+   * shrinking stops at a list with large elements.
    *
    * The children stay lazy: `f` runs on the children of a tree, and on the
    * children of its replaced children, only when the shrinker reads the

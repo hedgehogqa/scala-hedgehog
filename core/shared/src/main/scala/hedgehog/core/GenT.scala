@@ -247,6 +247,19 @@ object GenT extends GenImplicits2 {
 
   /** Stack-safe `replicateM(n, gen)`. */
   def replicate[A](n: Int, gen: GenT[A]): GenT[List[A]] =
+    replicateWith(n, gen)(Tree.zipAll(_))
+
+  /**
+   * Like [[replicate]], but the list can also shrink by removing elements. The
+   * elements that stay can still shrink after a removal.
+   */
+  private[hedgehog] def replicateWithRemovals[A](n: Int, gen: GenT[A]): GenT[List[A]] =
+    replicateWith(n, gen)(Tree.zipAllWithRemovals(_))
+
+  /** Runs `gen` `n` times. `zip` makes the tree of the list from the trees of the elements. */
+  private def replicateWith[A](n: Int, gen: GenT[A])(
+      zip: Vector[Tree[(Seed, Option[A])]] => Tree[List[(Seed, Option[A])]]
+    ): GenT[List[A]] =
     GenT((size, seed0) => {
       val trees = Vector.newBuilder[Tree[(Seed, Option[A])]]
       var seed = seed0
@@ -257,7 +270,7 @@ object GenT extends GenImplicits2 {
         seed = t.value._1
         i += 1
       }
-      Tree.zipAll(trees.result()).map(xs => (seed, sequenceOption(xs.map(_._2))))
+      zip(trees.result()).map(xs => (seed, sequenceOption(xs.map(_._2))))
     })
 
   private def sequenceOption[A](xs: List[Option[A]]): Option[List[A]] =
