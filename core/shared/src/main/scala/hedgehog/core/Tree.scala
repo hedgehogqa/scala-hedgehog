@@ -161,6 +161,22 @@ object Tree extends TreeImplicits2 {
   }
 
   /**
+   * The largest number of children of the replaced children that
+   * [[filterChildren]] searches for one tree.
+   *
+   * Each rejected shrink of a list has about as many shrinks as the list. So
+   * without a limit, the number of property runs could grow with the square of
+   * the number of shrinks of the list (issue #380).
+   *
+   * It is a rule of thumb. With a lower limit, the property runs less often, but
+   * the shrinking can stop at a larger counterexample. For filtered lists of
+   * integers, 10000 ran the property 2 to 3 times more often than 3000, and the
+   * counterexamples were at most slightly smaller.
+   */
+  private val MaxReplacementCandidates: Int =
+    3000
+
+  /**
    * Filters the descendants of `tree` with `f`. The root stays, so the caller
    * must check the root.
    *
@@ -172,6 +188,10 @@ object Tree extends TreeImplicits2 {
    * because the integer shrink trees overlap (issue #371). For lists, a search
    * of all levels is too slow even when the integer shrink trees do not
    * overlap.
+   *
+   * For each tree, it searches at most [[MaxReplacementCandidates]] children of
+   * the replaced children, and removes the rest. The children of the tree
+   * itself do not count.
    *
    * The kept children come first, in their order. After them come the kept
    * children of the replaced children, in the order of the replaced children.
@@ -215,7 +235,7 @@ object Tree extends TreeImplicits2 {
     def loop(current: LazyList[Tree[A]], replacedTrees: List[() => Tree[A]]): LazyList[Tree[A]] =
       current match {
         case LazyList.Nil() =>
-          keptChildren(LazyList.nil, replacedTrees.reverse, f)
+          keptChildren(LazyList.nil, replacedTrees.reverse, MaxReplacementCandidates, f)
         case LazyList.Cons(h, t) =>
           val tree = h()
           f(tree.value) match {
@@ -235,32 +255,39 @@ object Tree extends TreeImplicits2 {
    * `replaced`. `trees` are children of a replaced tree, so they are not
    * replaced again: a tree that is not kept is removed. The loop is stack safe
    * like the loop in `filterForest`.
+   *
+   * It runs `f` on at most `limit` trees. It does not compute the trees after
+   * them.
    */
   private def keptChildren[A](
       trees: LazyList[Tree[A]]
     , replaced: List[() => Tree[A]]
+    , limit: Int
     , f: A => ChildFilter
     ): LazyList[Tree[A]] = {
     @tailrec
-    def loop(current: LazyList[Tree[A]], rest: List[() => Tree[A]]): LazyList[Tree[A]] =
-      current match {
-        case LazyList.Nil() =>
-          rest match {
-            case next :: others =>
-              loop(next().children.value, others)
-            case Nil =>
-              LazyList.nil
-          }
-        case LazyList.Cons(h, t) =>
-          val tree = h()
-          f(tree.value) match {
-            case ChildFilter.Keep =>
-              LazyList.Cons(() => filterChildren(tree)(f), () => keptChildren(t(), rest, f))
-            case ChildFilter.Replace | ChildFilter.Remove =>
-              loop(t(), rest)
-          }
-      }
-    loop(trees, replaced)
+    def loop(current: LazyList[Tree[A]], rest: List[() => Tree[A]], left: Int): LazyList[Tree[A]] =
+      if (left <= 0)
+        LazyList.nil
+      else
+        current match {
+          case LazyList.Nil() =>
+            rest match {
+              case next :: others =>
+                loop(next().children.value, others, left)
+              case Nil =>
+                LazyList.nil
+            }
+          case LazyList.Cons(h, t) =>
+            val tree = h()
+            f(tree.value) match {
+              case ChildFilter.Keep =>
+                LazyList.Cons(() => filterChildren(tree)(f), () => keptChildren(t(), rest, left - 1, f))
+              case ChildFilter.Replace | ChildFilter.Remove =>
+                loop(t(), rest, left - 1)
+            }
+        }
+    loop(trees, replaced, limit)
   }
 
   def unfoldTree[A, B](f: B => A, g: B => List[B], x: B): Tree[A] =

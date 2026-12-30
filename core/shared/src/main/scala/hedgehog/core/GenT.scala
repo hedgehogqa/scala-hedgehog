@@ -160,6 +160,11 @@ case class GenT[A](run: (Size, Seed) => Tree[(Seed, Option[A])]) {
    *    `for` is a `filter` too.
    *
    * The search goes only one level below a shrink that fails the predicate.
+   * For each value that the shrinker reaches, it also checks at most 3000 of
+   * the shrinks that can replace the others. A long list has many more shrinks
+   * than that, and checking all of them could run the property hundreds of
+   * thousands of times.
+   *
    * So the shrinking can stop before it reaches the smallest counterexample.
    * This can occur when few values satisfy the predicate, for lists, and for
    * generators that use `flatMap`. To avoid it, generate only values that
@@ -180,9 +185,9 @@ case class GenT[A](run: (Size, Seed) => Tree[(Seed, Option[A])]) {
    * `collect`. To avoid this, join the conditions in one predicate.
    *
    * On a long list, one filter that rejects many shrinks can also make the
-   * property run many more times while it shrinks, up to about the square of
-   * the number of shrinks. To limit the length of a list, use its
-   * [[hedgehog.Range]] instead of `filter`.
+   * property run many more times while it shrinks, up to 3000 more times for
+   * each value that the shrinker reaches. To limit the length of a list, use
+   * its [[hedgehog.Range]] instead of `filter`.
    */
   def filter(p: A => Boolean): GenT[A] =
     Gen.filter(this)(p)

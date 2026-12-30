@@ -29,6 +29,7 @@ object GenTest extends Properties {
     , property("filters in a row do their own tries and filter the shrinks as one filter", testFiltersInARowMatchReference)
     , example("filters in a row do not run the property many times while it shrinks", testFiltersInARowPropertyRuns)
     , example("filters on a list with a line between them do not run the property many times while it shrinks", testListFiltersPropertyRuns)
+    , example("a filter that rejects many shrinks of a list does not run the property many times while it shrinks", testListFilterPropertyRuns)
     , example("filters in a row run the first predicate first on a shrink", testFiltersInARowPredicateOrder)
     , property("filter on StateT gives the root value of the first try that passes", testStateTFilterRootIsFirstPassingTry)
     , property("filter on StateT starts each try from the start state", testStateTFilterStartsEachTryFromStartState)
@@ -684,6 +685,30 @@ object GenTest extends Properties {
       checkPropertyRuns(gen, seed, 10000)(_.sum < 5000).log(s"seed: $seed")
     })
   }
+
+  /**
+   * Each rejected shrink of a list has about as many shrinks as the list. When
+   * `filter` searched all of them, the first generator ran the property more
+   * than 6,000 times for seed 7, and the second one more than 400,000 times
+   * for seed 1.
+   */
+  def testListFilterPropertyRuns: Result = {
+    val small = genFilterBase.list(Range.linear(0, 100)).filter(_.sum % 7 == 0)
+    val large = Gen.int(Range.linear(0, Int.MaxValue))
+      .list(Range.linear(1, 1000))
+      .filter(xs => total(xs) % 2 == 0)
+    Result.all(
+      (1L to 10L).toList.map { seed =>
+        checkPropertyRuns(small, seed, 2000)(_.sum < 5000).log(s"small elements, seed: $seed")
+      } ++ (1L to 3L).toList.map { seed =>
+        checkPropertyRuns(large, seed, 10000)(total(_) < (1L << 33)).log(s"large elements, seed: $seed")
+      }
+    )
+  }
+
+  /** The sum of `xs` without `Int` overflow. */
+  def total(xs: List[Int]): Long =
+    xs.map(_.toLong).sum
 
   /**
    * The second predicate can need the first one. Here it divides by the value,
